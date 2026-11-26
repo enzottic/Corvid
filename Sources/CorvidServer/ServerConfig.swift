@@ -15,6 +15,7 @@ struct ServerConfig: Sendable {
     var defaultProviderID: String
     var defaultModel: String?
     var useToolFallback: Bool
+    var historyTokenBudget: Int
     var dataDirectory: URL
 
     func provider(_ id: String) -> ProviderEndpoint? {
@@ -45,6 +46,7 @@ struct ServerConfig: Sendable {
             defaultProviderID: env["CORVID_PROVIDER"] ?? "omlx",
             defaultModel: env["CORVID_MODEL"].nonEmpty,
             useToolFallback: env["CORVID_TOOL_FALLBACK"] == "1",
+            historyTokenBudget: env["CORVID_HISTORY_TOKENS"].flatMap(Int.init) ?? 128_000,
             dataDirectory: env["CORVID_DATA_DIR"].map { URL(fileURLWithPath: $0) }
                 ?? support.appendingPathComponent("Corvid", isDirectory: true)
         )

@@ -150,6 +150,18 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         )
     }
 
+    api.post("runs/:id/approvals/:approvalID") { request, context in
+        let runID = try uuidParameter(context)
+        guard let approvalID = UUID(uuidString: try context.parameters.require("approvalID")) else {
+            throw HTTPError(.badRequest, message: "Invalid approval id.")
+        }
+        let decision = try await request.decode(as: ApprovalDecision.self, context: context)
+        guard let run = await runs.run(runID), await run.resolveApproval(approvalID, approved: decision.approved) else {
+            throw HTTPError(.notFound, message: "That approval is no longer pending.")
+        }
+        return Response(status: .accepted)
+    }
+
     api.post("runs/:id/cancel") { _, context in
         let id = try uuidParameter(context)
         await runs.cancel(runID: id)

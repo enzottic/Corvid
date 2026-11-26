@@ -7,8 +7,20 @@ actor MemoryStore {
 
     init(directory: URL) {
         fileURL = directory.appendingPathComponent("memory.json")
-        facts = (try? Data(contentsOf: fileURL))
-            .flatMap { try? JSONDecoder.corvid.decode([MemoryFact].self, from: $0) } ?? []
+        facts = Self.load(from: fileURL)
+    }
+
+    private static func load(from fileURL: URL) -> [MemoryFact] {
+        guard let data = try? Data(contentsOf: fileURL) else { return [] }
+        do {
+            return try JSONDecoder.corvid.decode([MemoryFact].self, from: data)
+        } catch {
+            let backup = fileURL.deletingPathExtension()
+                .appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            try? FileManager.default.moveItem(at: fileURL, to: backup)
+            print("WARNING: memory.json could not be read (\(error)). Moved it to \(backup.lastPathComponent) and started fresh.")
+            return []
+        }
     }
 
     func all() -> [MemoryFact] {

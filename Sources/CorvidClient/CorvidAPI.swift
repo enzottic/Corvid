@@ -18,6 +18,7 @@ public struct CorvidConnection: Codable, Sendable, Equatable {
 public enum CorvidAPIError: LocalizedError, Sendable {
     case badStatus(Int, String)
     case runGone
+    case unreachable(URL)
 
     public var errorDescription: String? {
         switch self {
@@ -26,6 +27,7 @@ public enum CorvidAPIError: LocalizedError, Sendable {
             if let message = Self.serverMessage(in: body) { return message }
             return body.isEmpty ? "Server error (\(code))." : "Server error (\(code)): \(body)"
         case .runGone: return "The run is no longer available on the server."
+        case .unreachable(let url): return "Can't reach the Corvid server at \(url.absoluteString). Is it running?"
         }
     }
 
@@ -104,6 +106,12 @@ public final class CorvidAPI: Sendable {
         return response.runID
     }
 
+    public func respondToApproval(_ approvalID: UUID, in runID: UUID, approved: Bool) async throws {
+        var req = request("POST", "api/runs/\(runID.uuidString)/approvals/\(approvalID.uuidString)")
+        req.httpBody = try JSONEncoder.corvid.encode(ApprovalDecision(approved: approved))
+        _ = try await send(req)
+    }
+
     public func cancelRun(_ runID: UUID) async throws {
         _ = try await send(request("POST", "api/runs/\(runID.uuidString)/cancel"))
     }
@@ -142,7 +150,7 @@ public final class CorvidAPI: Sendable {
                         if Task.isCancelled { break }
                         failures += 1
                         if failures > 8 {
-                            continuation.finish(throwing: error)
+                            continuation.finish(throwing: unreachableIfOffline(error))
                             return
                         }
                     }
@@ -171,12 +179,26 @@ public final class CorvidAPI: Sendable {
     }
 
     private func send(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw unreachableIfOffline(error)
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw CorvidAPIError.badStatus(status, String(decoding: data, as: UTF8.self))
         }
         return data
+    }
+
+    private func unreachableIfOffline(_ error: Error) -> Error {
+        let offlineCodes: Set<URLError.Code> = [
+            .cannotConnectToHost, .cannotFindHost, .notConnectedToInternet, .timedOut, .networkConnectionLost, .dnsLookupFailed,
+        ]
+        guard let urlError = error as? URLError, offlineCodes.contains(urlError.code) else { return error }
+        return CorvidAPIError.unreachable(connection.baseURL)
     }
 
     private func decode<T: Decodable>(_ data: Data) throws -> T {

@@ -2,6 +2,12 @@ import Foundation
 import CorvidClient
 import Observation
 
+struct PendingApproval: Equatable {
+    let id: UUID
+    let toolName: String
+    let summary: String
+}
+
 @Observable
 @MainActor
 final class ChatViewModel {
@@ -22,7 +28,8 @@ final class ChatViewModel {
     var errorMessage: String?
 
     var allItems: [DisplayItem] { savedItems + liveItems }
-    var showsTypingIndicator: Bool { isTyping || isWaitingLong }
+    private(set) var pendingApproval: PendingApproval?
+    var showsTypingIndicator: Bool { (isTyping || isWaitingLong) && pendingApproval == nil }
 
     private var runID: UUID?
     private var streamTask: Task<Void, Never>?
@@ -139,6 +146,18 @@ final class ChatViewModel {
         }
     }
 
+    func respondToApproval(approved: Bool) {
+        guard let runID, let approval = pendingApproval else { return }
+        pendingApproval = nil
+        Task {
+            do {
+                try await api.respondToApproval(approval.id, in: runID, approved: approved)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     private func handle(_ event: RunEvent) {
         switch event {
         case .textDelta(let text):
@@ -160,6 +179,13 @@ final class ChatViewModel {
                 if isError { liveItems[index].text = result }
             }
             runningToolID = nil
+        case .approvalRequested(let id, let toolName, let summary):
+            flush()
+            deliverReply()
+            pendingApproval = PendingApproval(id: id, toolName: toolName, summary: summary)
+        case .approvalResolved(let id, _):
+            if pendingApproval?.id == id { pendingApproval = nil }
+            restartQuietTimer()
         case .error(let message):
             flush()
             deliverReply()
@@ -230,6 +256,7 @@ final class ChatViewModel {
         isRunning = false
         restartQuietTimer()
         runningToolID = nil
+        pendingApproval = nil
         runID = nil
         streamTask = nil
     }

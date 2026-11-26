@@ -90,6 +90,11 @@ public struct SendMessageRequest: Codable, Sendable {
     public init(text: String) { self.text = text }
 }
 
+public struct ApprovalDecision: Codable, Sendable {
+    public var approved: Bool
+    public init(approved: Bool) { self.approved = approved }
+}
+
 public struct StartRunResponse: Codable, Sendable {
     public var runID: UUID
     public init(runID: UUID) { self.runID = runID }
@@ -126,6 +131,8 @@ public enum RunEvent: Codable, Sendable, Equatable {
     case reasoningDelta(text: String)
     case toolStarted(name: String, summary: String)
     case toolFinished(name: String, result: String, isError: Bool)
+    case approvalRequested(id: UUID, toolName: String, summary: String)
+    case approvalResolved(id: UUID, approved: Bool)
     case error(String)
     case done
 }

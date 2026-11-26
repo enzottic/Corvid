@@ -43,6 +43,7 @@ swift run corvid-server
 | `OMLX_API_KEY` | unset (only needed if oMLX requires its API key) |
 | `CORVID_OLLAMA_URL` | `http://127.0.0.1:11434/v1` |
 | `CORVID_TOOL_FALLBACK` | `0` (set `1` for models without native tool calling) |
+| `CORVID_HISTORY_TOKENS` | `128000` (older turns are dropped past this) |
 | `CORVID_DATA_DIR` | `~/Library/Application Support/Corvid` |
 
 Chats are stored as JSON files under the data directory.

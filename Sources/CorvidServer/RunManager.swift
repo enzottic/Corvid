@@ -9,7 +9,9 @@ actor Run {
     private(set) var log: [SequencedEvent] = []
     private(set) var isFinished = false
     private var subscribers: [UUID: AsyncStream<SequencedEvent>.Continuation] = [:]
+    private var pendingApprovals: [UUID: CheckedContinuation<Bool, Never>] = [:]
     private var task: Task<Void, Never>?
+    static let approvalTimeout: Duration = .seconds(600)
 
     init(id: UUID = UUID(), chatID: UUID) {
         self.id = id
@@ -21,7 +23,30 @@ actor Run {
     }
 
     func cancel() {
+        for id in pendingApprovals.keys {
+            resolveApproval(id, approved: false)
+        }
         task?.cancel()
+    }
+
+    func requestApproval(toolName: String, summary: String) async -> Bool {
+        let id = UUID()
+        publish(.approvalRequested(id: id, toolName: toolName, summary: summary))
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.approvalTimeout)
+            await self?.resolveApproval(id, approved: false)
+        }
+        return await withCheckedContinuation { continuation in
+            pendingApprovals[id] = continuation
+        }
+    }
+
+    @discardableResult
+    func resolveApproval(_ id: UUID, approved: Bool) -> Bool {
+        guard let continuation = pendingApprovals.removeValue(forKey: id) else { return false }
+        publish(.approvalResolved(id: id, approved: approved))
+        continuation.resume(returning: approved)
+        return true
     }
 
     func publish(_ event: RunEvent) {
@@ -102,12 +127,14 @@ actor RunManager {
         runs[run.id] = run
         activeRunByChat[chatID] = run.id
 
-        let history = chat.messages
+        let history = HistoryWindow.fit(chat.messages, tokenBudget: config.historyTokenBudget)
         let loopConfig = AgentLoopConfig(
             provider: ProviderFactory.make(endpoint, model: chat.summary.model, useToolFallback: config.useToolFallback),
             tools: tools,
             buildSystemPrompt: { [memory] in Self.systemPrompt(memories: await memory.all()) },
-            confirmationHandler: { _, _ in false },
+            confirmationHandler: { [run] toolName, summary in
+                await run.requestApproval(toolName: toolName, summary: summary)
+            },
             llmCallTimeout: 300
         )
 
@@ -142,7 +169,7 @@ actor RunManager {
                 case .toolExecutionEnd(let name, let result, let isError):
                     await run.publish(.toolFinished(name: name, result: String(result.prefix(500)), isError: isError))
                 case .error(let error):
-                    await run.publish(.error(error.localizedDescription))
+                    await run.publish(.error(Self.message(for: error, provider: endpoint)))
                 default:
                     break
                 }
@@ -152,6 +179,22 @@ actor RunManager {
         }
         await run.attach(task)
         return run.id
+    }
+
+    static func message(for error: Error, provider: ProviderEndpoint) -> String {
+        let offlineCodes: Set<URLError.Code> = [.cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed]
+        if let urlError = error as? URLError {
+            if offlineCodes.contains(urlError.code) {
+                return "Couldn't reach \(provider.name) at \(provider.baseURL.absoluteString). Is it running?"
+            }
+            if urlError.code == .timedOut {
+                return "\(provider.name) took too long to respond."
+            }
+        }
+        if case .requestFailed(let status, _, _) = error as? OpenAICompatibleProviderError, status == 404 {
+            return "\(provider.name) doesn't have that model loaded. Pick another one or load it first."
+        }
+        return error.localizedDescription
     }
 
     func cancel(runID: UUID) async {

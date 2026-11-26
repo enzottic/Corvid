@@ -18,9 +18,11 @@ actor ChatStore {
         let decoder = JSONDecoder.corvid
         let files = (try? FileManager.default.contentsOfDirectory(at: self.directory, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.pathExtension == "json" {
-            if let data = try? Data(contentsOf: file),
-               let chat = try? decoder.decode(StoredChat.self, from: data) {
+            do {
+                let chat = try decoder.decode(StoredChat.self, from: Data(contentsOf: file))
                 chats[chat.summary.id] = chat
+            } catch {
+                print("WARNING: skipping unreadable chat file \(file.lastPathComponent): \(error)")
             }
         }
     }

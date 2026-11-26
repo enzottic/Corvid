@@ -178,3 +178,93 @@ final class MemoryStoreTests: XCTestCase {
         XCTAssertFalse(RunManager.systemPrompt(memories: []).contains("What you know about the user"))
     }
 }
+
+final class HistoryWindowTests: XCTestCase {
+    private let longText = String(repeating: "word ", count: 400)
+
+    func testKeepsEverythingUnderBudget() {
+        let messages: [LLMMessage] = [.text(role: .user, "hi"), .text(role: .assistant, "hey")]
+        XCTAssertEqual(HistoryWindow.fit(messages, tokenBudget: 10_000), messages)
+    }
+
+    func testDropsOldTurnsAndNeverSplitsAToolCall() {
+        let messages: [LLMMessage] = [
+            .text(role: .user, longText),
+            .text(role: .assistant, longText),
+            .text(role: .user, "what time is it?"),
+            LLMMessage(role: .assistant, contentBlocks: [.toolUse(id: "t1", name: "current_time", input: [:])]),
+            LLMMessage(role: .user, contentBlocks: [.toolResult(toolUseId: "t1", content: longText, isError: false)]),
+            .text(role: .assistant, "It's noon."),
+            .text(role: .user, "thanks"),
+            .text(role: .assistant, "Anytime."),
+        ]
+        let budget = HistoryWindow.estimatedTokens(messages[4]) + 60
+        let kept = HistoryWindow.fit(messages, tokenBudget: budget)
+        XCTAssertEqual(kept.first, .text(role: .user, "thanks"))
+        XCTAssertEqual(kept.count, 2)
+    }
+
+    func testKeepsTheLatestTurnEvenWhenItIsOverBudget() {
+        let messages: [LLMMessage] = [.text(role: .user, "old"), .text(role: .user, longText), .text(role: .assistant, longText)]
+        let kept = HistoryWindow.fit(messages, tokenBudget: 10)
+        XCTAssertEqual(kept.first, .text(role: .user, longText))
+    }
+}
+
+final class ApprovalTests: XCTestCase {
+    func testApprovalWaitsForADecision() async throws {
+        let run = Run(chatID: UUID())
+        let decision = Task { await run.requestApproval(toolName: "shell", summary: "Run ls") }
+        let requestID = try await waitForApprovalRequest(in: run)
+
+        let resolved = await run.resolveApproval(requestID, approved: true)
+        XCTAssertTrue(resolved)
+        let approved = await decision.value
+        XCTAssertTrue(approved)
+        let log = await run.log.map(\.event)
+        XCTAssertEqual(log.last, .approvalResolved(id: requestID, approved: true))
+        let resolvedAgain = await run.resolveApproval(requestID, approved: false)
+        XCTAssertFalse(resolvedAgain)
+    }
+
+    func testCancellingARunDeniesPendingApprovals() async throws {
+        let run = Run(chatID: UUID())
+        let decision = Task { await run.requestApproval(toolName: "shell", summary: "Run ls") }
+        _ = try await waitForApprovalRequest(in: run)
+        await run.cancel()
+        let approved = await decision.value
+        XCTAssertFalse(approved)
+    }
+
+    private func waitForApprovalRequest(in run: Run) async throws -> UUID {
+        for _ in 0..<100 {
+            for event in await run.log.map(\.event) {
+                if case .approvalRequested(let id, _, _) = event { return id }
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("No approval request was published.")
+        throw CancellationError()
+    }
+}
+
+final class ErrorMessageTests: XCTestCase {
+    private let provider = ProviderEndpoint(id: "omlx", name: "oMLX", baseURL: URL(string: "http://127.0.0.1:8000/v1")!)
+
+    func testUnreachableProviderNamesItsAddress() {
+        let message = RunManager.message(for: URLError(.cannotConnectToHost), provider: provider)
+        XCTAssertEqual(message, "Couldn't reach oMLX at http://127.0.0.1:8000/v1. Is it running?")
+    }
+
+    func testUnreadableMemoryIsMovedAsideInsteadOfOverwritten() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: directory.appendingPathComponent("memory.json"))
+
+        let memory = MemoryStore(directory: directory)
+        await memory.remember("Likes tea")
+
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        XCTAssertTrue(names.contains { $0.hasPrefix("memory.unreadable-") })
+    }
+}

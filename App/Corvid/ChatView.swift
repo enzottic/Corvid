@@ -27,6 +27,10 @@ struct ChatView: View {
                         EmptyView()
                     }
                 }
+                if let approval = model.pendingApproval {
+                    ApprovalCard(approval: approval, respond: model.respondToApproval)
+                        .transition(.slideUp)
+                }
                 if model.showsTypingIndicator {
                     TypingIndicator()
                         .bubble(foreground: AnyShapeStyle(.secondary), background: AnyShapeStyle(.fill.tertiary))
@@ -41,6 +45,7 @@ struct ChatView: View {
             .padding()
             .animation(.snappy, value: model.insertedItemCount)
             .animation(.snappy, value: model.showsTypingIndicator)
+            .animation(.snappy, value: model.pendingApproval)
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
