@@ -17,15 +17,19 @@ final class ChatViewModel {
     private(set) var isRunning = false
     private(set) var runningToolID: String?
     private(set) var isTyping = false
+    private(set) var isWaitingLong = false
+    private(set) var insertedItemCount = 0
     var errorMessage: String?
 
     var allItems: [DisplayItem] { savedItems + liveItems }
+    var showsTypingIndicator: Bool { isTyping || isWaitingLong }
 
     private var runID: UUID?
     private var streamTask: Task<Void, Never>?
     private var pendingText = ""
     private var pendingReasoning = ""
     private var flushTask: Task<Void, Never>?
+    private var quietTimer: Task<Void, Never>?
     private var liveCounter = 0
     private var loadTask: Task<Void, Never>?
     private var modelChangeTask: Task<Void, Never>?
@@ -78,6 +82,7 @@ final class ChatViewModel {
         guard !text.isEmpty, !isRunning else { return }
         errorMessage = nil
         savedItems.append(DisplayItem(id: nextLiveID(), kind: .user, text: text))
+        insertedItemCount += 1
         isRunning = true
         let pendingModelChange = modelChangeTask
         Task {
@@ -121,6 +126,7 @@ final class ChatViewModel {
     private func follow(runID: UUID) {
         self.runID = runID
         isRunning = true
+        restartQuietTimer()
         streamTask = Task {
             do {
                 for try await sequenced in api.events(runID: runID) {
@@ -147,6 +153,7 @@ final class ChatViewModel {
             let id = nextLiveID()
             runningToolID = id
             liveItems.append(DisplayItem(id: id, kind: .tool, text: summary, toolName: name))
+            insertedItemCount += 1
         case .toolFinished(let name, let result, let isError):
             if let index = liveItems.lastIndex(where: { $0.kind == .tool && $0.toolName == name }) {
                 liveItems[index].isError = isError
@@ -179,9 +186,22 @@ final class ChatViewModel {
     }
 
     private func deliverReply() {
+        let hasReply = isTyping
         appendLive(pendingText, as: .assistant)
         pendingText = ""
         isTyping = false
+        if hasReply { restartQuietTimer() }
+    }
+
+    private func restartQuietTimer() {
+        quietTimer?.cancel()
+        isWaitingLong = false
+        guard isRunning else { return }
+        quietTimer = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, isRunning else { return }
+            isWaitingLong = true
+        }
     }
 
     private func appendLive(_ chunk: String, as kind: DisplayItem.Kind) {
@@ -192,6 +212,7 @@ final class ChatViewModel {
         let text = String(chunk.drop(while: \.isWhitespace))
         guard !text.isEmpty else { return }
         liveItems.append(DisplayItem(id: nextLiveID(), kind: kind, text: text))
+        insertedItemCount += 1
     }
 
     private func finishRun() async {
@@ -207,6 +228,7 @@ final class ChatViewModel {
             liveItems = []
         }
         isRunning = false
+        restartQuietTimer()
         runningToolID = nil
         runID = nil
         streamTask = nil

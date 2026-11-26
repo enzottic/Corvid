@@ -15,19 +15,22 @@ struct ChatView: View {
                     switch segment {
                     case .message(let item):
                         MessageRow(item: item)
+                            .transition(.slideUp)
                     case .activity(let steps) where showsThinking:
                         ActivityGroupRow(
                             steps: steps,
                             runningStepID: model.runningToolID,
                             isActive: model.isRunning && !model.isTyping && segment.id == segments.last?.id
                         )
+                        .transition(.slideUp)
                     case .activity:
                         EmptyView()
                     }
                 }
-                if model.isRunning {
+                if model.showsTypingIndicator {
                     TypingIndicator()
                         .bubble(foreground: AnyShapeStyle(.secondary), background: AnyShapeStyle(.fill.tertiary))
+                        .transition(.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
                 }
                 if let error = model.errorMessage {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -36,6 +39,8 @@ struct ChatView: View {
                 }
             }
             .padding()
+            .animation(.snappy, value: model.insertedItemCount)
+            .animation(.snappy, value: model.showsTypingIndicator)
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
@@ -205,5 +210,11 @@ struct MessageRow: View {
             markdown: text,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         )) ?? AttributedString(text)
+    }
+}
+
+private extension AnyTransition {
+    static var slideUp: AnyTransition {
+        .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .identity)
     }
 }
