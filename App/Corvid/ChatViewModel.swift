@@ -265,6 +265,10 @@ final class ChatViewModel {
         streamTask?.cancel()
     }
 
+    func update(with summary: ChatSummary) {
+        apply(summary)
+    }
+
     private func apply(_ summary: ChatSummary) {
         title = summary.title
         providerID = summary.providerID

@@ -104,6 +104,13 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         return try jsonResponse(summary)
     }
 
+    api.patch("chats/:id") { request, context in
+        let id = try uuidParameter(context)
+        let changes = try await request.decode(as: UpdateChatRequest.self, context: context)
+        guard let summary = await store.update(id, with: changes) else { throw HTTPError(.notFound) }
+        return try jsonResponse(summary)
+    }
+
     api.delete("chats/:id") { _, context in
         let id = try uuidParameter(context)
         if let runID = await runs.activeRunID(forChat: id) {

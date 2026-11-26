@@ -268,3 +268,26 @@ final class ErrorMessageTests: XCTestCase {
         XCTAssertTrue(names.contains { $0.hasPrefix("memory.unreadable-") })
     }
 }
+
+final class ChatManagementTests: XCTestCase {
+    func testRenamingAndPinningPersistAndPinnedChatsComeFirst() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ChatStore(directory: directory)
+        let older = await store.create(providerID: "omlx", model: "m")
+        _ = await store.create(providerID: "omlx", model: "m")
+
+        _ = await store.update(older.id, with: UpdateChatRequest(title: "  Trip plans ", isPinned: true))
+        await store.append(.text(role: .user, "Hello"), to: older.id)
+
+        let list = await ChatStore(directory: directory).list()
+        XCTAssertEqual(list.first?.id, older.id)
+        XCTAssertEqual(list.first?.title, "Trip plans")
+        XCTAssertEqual(list.first?.isPinned, true)
+    }
+
+    func testChatsSavedBeforePinningExistedStillLoad() throws {
+        let json = #"{"id":"6A2F825C-6B8D-406F-8C94-867845D5FBA5","title":"Hi","providerID":"omlx","model":"m","updatedAt":"2026-01-01T00:00:00Z"}"#
+        let summary = try JSONDecoder.corvid.decode(ChatSummary.self, from: Data(json.utf8))
+        XCTAssertFalse(summary.isPinned)
+    }
+}

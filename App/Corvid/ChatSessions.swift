@@ -28,6 +28,10 @@ final class ChatSessions {
         return session
     }
 
+    func update(_ summary: ChatSummary) {
+        sessionsByChatID[summary.id]?.update(with: summary)
+    }
+
     func close(_ chatID: UUID) {
         sessionsByChatID.removeValue(forKey: chatID)?.stopListening()
     }

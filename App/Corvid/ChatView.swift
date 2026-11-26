@@ -199,7 +199,7 @@ struct MessageRow: View {
             }
         case .assistant:
             HStack {
-                Text(Self.inlineMarkdown(item.text.trimmingCharacters(in: .whitespacesAndNewlines)))
+                MarkdownText(item.text.trimmingCharacters(in: .whitespacesAndNewlines))
                     .bubble(foreground: AnyShapeStyle(.primary), background: AnyShapeStyle(.fill.tertiary))
                 Spacer(minLength: 60)
             }
@@ -208,13 +208,6 @@ struct MessageRow: View {
         case .reasoning:
             ReasoningText(text: item.text)
         }
-    }
-
-    static func inlineMarkdown(_ text: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        )) ?? AttributedString(text)
     }
 }
 

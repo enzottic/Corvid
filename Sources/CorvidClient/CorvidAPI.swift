@@ -83,6 +83,12 @@ public final class CorvidAPI: Sendable {
         return try await decode(send(req))
     }
 
+    public func updateChat(_ chatID: UUID, title: String? = nil, isPinned: Bool? = nil) async throws -> ChatSummary {
+        var req = request("PATCH", "api/chats/\(chatID.uuidString)")
+        req.httpBody = try JSONEncoder.corvid.encode(UpdateChatRequest(title: title, isPinned: isPinned))
+        return try await decode(send(req))
+    }
+
     public func memories() async throws -> [MemoryFact] {
         try await get("api/memory")
     }

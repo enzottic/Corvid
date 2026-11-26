@@ -16,6 +16,7 @@ struct RootView: View {
                 selection: $selectedChatID,
                 showSettings: { showingSettings = true },
                 refresh: refresh,
+                rename: rename,
                 delete: delete
             )
             .toolbar {
@@ -65,6 +66,12 @@ struct RootView: View {
         }
     }
 
+    private func rename(_ chat: ChatSummary, to title: String) async {
+        if let renamed = await chatList.rename(chat, to: title) {
+            sessions.update(renamed)
+        }
+    }
+
     private func delete(_ chat: ChatSummary) async {
         sessions.close(chat.id)
         if selectedChatID == chat.id { selectedChatID = nil }
@@ -77,8 +84,11 @@ private struct ChatSidebar: View {
     @Binding var selection: UUID?
     let showSettings: () -> Void
     let refresh: () async -> Void
+    let rename: (ChatSummary, String) async -> Void
     let delete: (ChatSummary) async -> Void
     @State private var searchText = ""
+    @State private var renaming: ChatSummary?
+    @State private var newTitle = ""
 
     private var visibleChats: [ChatSummary] {
         guard !searchText.isEmpty else { return chatList.chats }
@@ -89,18 +99,63 @@ private struct ChatSidebar: View {
     }
 
     var body: some View {
+        let pinned = visibleChats.filter(\.isPinned)
+        let others = visibleChats.filter { !$0.isPinned }
         List(selection: $selection) {
-            ForEach(visibleChats) { chat in
-                ChatRow(chat: chat)
-                    .tag(chat.id)
-                .contextMenu { deleteButton(chat) }
-                .swipeActions { deleteButton(chat) }
+            if pinned.isEmpty {
+                rows(others)
+            } else {
+                Section("Pinned") { rows(pinned) }
+                Section("Chats") { rows(others) }
             }
         }
         .navigationTitle("Chats")
         .searchable(text: $searchText, placement: .sidebar)
         .overlay { emptyState }
         .refreshable { await refresh() }
+        .alert("Rename Chat", isPresented: isRenaming) {
+            TextField("Title", text: $newTitle)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                guard let chat = renaming else { return }
+                Task { await rename(chat, newTitle) }
+            }
+        }
+    }
+
+    private func rows(_ chats: [ChatSummary]) -> some View {
+        ForEach(chats) { chat in
+            ChatRow(chat: chat)
+                .tag(chat.id)
+                .contextMenu {
+                    pinButton(chat)
+                    renameButton(chat)
+                    Divider()
+                    deleteButton(chat)
+                }
+                .swipeActions(edge: .leading) { pinButton(chat).tint(.orange) }
+                .swipeActions(edge: .trailing) {
+                    deleteButton(chat)
+                    renameButton(chat)
+                }
+        }
+    }
+
+    private var isRenaming: Binding<Bool> {
+        Binding { renaming != nil } set: { if !$0 { renaming = nil } }
+    }
+
+    private func pinButton(_ chat: ChatSummary) -> some View {
+        Button(chat.isPinned ? "Unpin" : "Pin", systemImage: chat.isPinned ? "pin.slash" : "pin") {
+            Task { await chatList.togglePin(chat) }
+        }
+    }
+
+    private func renameButton(_ chat: ChatSummary) -> some View {
+        Button("Rename", systemImage: "pencil") {
+            newTitle = chat.title
+            renaming = chat
+        }
     }
 
     private func deleteButton(_ chat: ChatSummary) -> some View {

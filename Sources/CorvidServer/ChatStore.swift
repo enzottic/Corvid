@@ -28,7 +28,7 @@ actor ChatStore {
     }
 
     func list() -> [ChatSummary] {
-        chats.values.map(\.summary).sorted { $0.updatedAt > $1.updatedAt }
+        chats.values.map(\.summary).sorted(by: ChatSummary.listOrder)
     }
 
     func get(_ id: UUID) -> StoredChat? {
@@ -46,6 +46,19 @@ actor ChatStore {
         guard var chat = chats[id] else { return nil }
         chat.summary.providerID = providerID
         chat.summary.model = model
+        chats[id] = chat
+        persist(id)
+        return chat.summary
+    }
+
+    func update(_ id: UUID, with changes: UpdateChatRequest) -> ChatSummary? {
+        guard var chat = chats[id] else { return nil }
+        if let title = changes.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            chat.summary.title = title
+        }
+        if let isPinned = changes.isPinned {
+            chat.summary.isPinned = isPinned
+        }
         chats[id] = chat
         persist(id)
         return chat.summary

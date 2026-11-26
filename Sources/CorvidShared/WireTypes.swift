@@ -19,14 +19,46 @@ public struct ChatSummary: Codable, Sendable, Identifiable, Hashable {
     public var model: String
     public var updatedAt: Date
     public var preview: String?
+    public var isPinned: Bool
 
-    public init(id: UUID, title: String, providerID: String, model: String, updatedAt: Date, preview: String? = nil) {
+    public init(
+        id: UUID, title: String, providerID: String, model: String, updatedAt: Date,
+        preview: String? = nil, isPinned: Bool = false
+    ) {
         self.id = id
         self.title = title
         self.providerID = providerID
         self.model = model
         self.updatedAt = updatedAt
         self.preview = preview
+        self.isPinned = isPinned
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        providerID = try container.decode(String.self, forKey: .providerID)
+        model = try container.decode(String.self, forKey: .model)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        preview = try container.decodeIfPresent(String.self, forKey: .preview)
+        isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+    }
+
+    /// Pinned chats first, then most recently updated.
+    public static func listOrder(_ lhs: ChatSummary, _ rhs: ChatSummary) -> Bool {
+        if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+        return lhs.updatedAt > rhs.updatedAt
+    }
+}
+
+public struct UpdateChatRequest: Codable, Sendable {
+    public var title: String?
+    public var isPinned: Bool?
+
+    public init(title: String? = nil, isPinned: Bool? = nil) {
+        self.title = title
+        self.isPinned = isPinned
     }
 }
 

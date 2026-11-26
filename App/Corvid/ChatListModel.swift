@@ -38,8 +38,41 @@ final class ChatListModel {
         try? await connection.api.deleteChat(chat.id)
     }
 
+    func rename(_ chat: ChatSummary, to title: String) async -> ChatSummary? {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title != chat.title else { return nil }
+        var renamed = chat
+        renamed.title = title
+        return await save(renamed) { try await $0.updateChat(chat.id, title: title) }
+    }
+
+    func togglePin(_ chat: ChatSummary) async {
+        var toggled = chat
+        toggled.isPinned.toggle()
+        _ = await save(toggled) { try await $0.updateChat(chat.id, isPinned: toggled.isPinned) }
+    }
+
     func moveToTop(_ summary: ChatSummary) {
+        replace(summary)
+    }
+
+    private func save(_ optimistic: ChatSummary, _ update: (CorvidAPI) async throws -> ChatSummary) async -> ChatSummary? {
+        let original = chats.first { $0.id == optimistic.id }
+        replace(optimistic)
+        do {
+            let saved = try await update(connection.api)
+            replace(saved)
+            return saved
+        } catch {
+            if let original { replace(original) }
+            loadError = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func replace(_ summary: ChatSummary) {
         chats.removeAll { $0.id == summary.id }
-        chats.insert(summary, at: 0)
+        chats.append(summary)
+        chats.sort(by: ChatSummary.listOrder)
     }
 }
