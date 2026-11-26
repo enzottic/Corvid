@@ -11,13 +11,14 @@ struct PendingApproval: Equatable {
 @Observable
 @MainActor
 final class ChatViewModel {
-    let chatID: UUID
+    let personaID: UUID
     private let api: CorvidAPI
-    private let onSummaryChange: (ChatSummary) -> Void
+    private let onPersonaChange: (Persona) -> Void
 
     private(set) var savedItems: [DisplayItem] = []
     private(set) var liveItems: [DisplayItem] = []
-    private(set) var title = ""
+    private(set) var name = ""
+    private(set) var avatar = AvatarStyle.standard
     private(set) var providerID = ""
     private(set) var modelName = ""
     private(set) var isRunning = false
@@ -42,18 +43,18 @@ final class ChatViewModel {
     private var modelChangeTask: Task<Void, Never>?
 
     init(
-        chatID: UUID,
-        initialSummary: ChatSummary? = nil,
+        personaID: UUID,
+        initialPersona: Persona? = nil,
         api: CorvidAPI,
-        onSummaryChange: @escaping (ChatSummary) -> Void
+        onPersonaChange: @escaping (Persona) -> Void
     ) {
-        self.chatID = chatID
+        self.personaID = personaID
         self.api = api
-        self.onSummaryChange = onSummaryChange
-        if let initialSummary { apply(initialSummary) }
+        self.onPersonaChange = onPersonaChange
+        if let initialPersona { apply(initialPersona) }
     }
 
-    /// Loads the chat. The fetch runs in its own task so a view `.task` being
+    /// Loads the conversation. The fetch runs in its own task so a view `.task` being
     /// cancelled (e.g. during a navigation push) doesn't abort it.
     func load() async {
         if let loadTask { return await loadTask.value }
@@ -66,11 +67,11 @@ final class ChatViewModel {
     private func performLoad() async {
         guard streamTask == nil, !isRunning else { return }
         do {
-            let detail = try await api.chat(chatID)
+            let detail = try await api.persona(personaID)
             // A send may have started while we were fetching; don't clobber it.
             guard streamTask == nil, !isRunning else { return }
             errorMessage = nil
-            apply(detail.summary)
+            apply(detail.persona)
             if let activeRun = detail.activeRunID {
                 let lastUser = detail.items.lastIndex { $0.kind == .user } ?? (detail.items.count - 1)
                 savedItems = Array(detail.items.prefix(lastUser + 1))
@@ -96,7 +97,7 @@ final class ChatViewModel {
             // Let an in-flight model switch land first so the server doesn't see it mid-run.
             await pendingModelChange?.value
             do {
-                let runID = try await api.sendMessage(text, to: chatID)
+                let runID = try await api.sendMessage(text, to: personaID)
                 follow(runID: runID)
             } catch {
                 errorMessage = error.localizedDescription
@@ -116,7 +117,9 @@ final class ChatViewModel {
         modelChangeTask = Task {
             await previousTask?.value
             do {
-                apply(try await api.changeModel(of: chatID, providerID: providerID, model: model))
+                let persona = try await api.updatePersona(personaID, UpdatePersonaRequest(providerID: providerID, model: model))
+                apply(persona)
+                onPersonaChange(persona)
             } catch {
                 self.providerID = previous.providerID
                 modelName = previous.model
@@ -244,11 +247,11 @@ final class ChatViewModel {
     private func finishRun() async {
         flush()
         deliverReply()
-        if let detail = try? await api.chat(chatID) {
+        if let detail = try? await api.persona(personaID) {
             savedItems = detail.items
             liveItems = []
-            apply(detail.summary)
-            onSummaryChange(detail.summary)
+            apply(detail.persona)
+            onPersonaChange(detail.persona)
         } else {
             savedItems += liveItems
             liveItems = []
@@ -265,14 +268,23 @@ final class ChatViewModel {
         streamTask?.cancel()
     }
 
-    func update(with summary: ChatSummary) {
-        apply(summary)
+    func update(with persona: Persona) {
+        apply(persona)
     }
 
-    private func apply(_ summary: ChatSummary) {
-        title = summary.title
-        providerID = summary.providerID
-        modelName = summary.model
+    func conversationCleared(_ persona: Persona) {
+        guard !isRunning else { return }
+        savedItems = []
+        liveItems = []
+        errorMessage = nil
+        apply(persona)
+    }
+
+    private func apply(_ persona: Persona) {
+        name = persona.name
+        avatar = persona.avatar
+        providerID = persona.providerID
+        modelName = persona.model
     }
 
     private func nextLiveID() -> String {

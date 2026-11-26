@@ -16,7 +16,7 @@ struct BearerAuthMiddleware<Context: RequestContext>: RouterMiddleware {
 
 struct Services: Sendable {
     let config: ServerConfig
-    let store: ChatStore
+    let store: PersonaStore
     let runs: RunManager
     let memory: MemoryStore
 }
@@ -58,12 +58,12 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         return Response(status: .noContent)
     }
 
-    api.get("chats") { _, _ in
+    api.get("personas") { _, _ in
         try jsonResponse(await store.list())
     }
 
-    api.post("chats") { request, context in
-        let body = (try? await request.decode(as: CreateChatRequest.self, context: context)) ?? CreateChatRequest()
+    api.post("personas") { request, context in
+        let body = try await request.decode(as: CreatePersonaRequest.self, context: context)
         let providerID = body.providerID ?? config.defaultProviderID
         guard let endpoint = config.provider(providerID) else {
             throw HTTPError(.badRequest, message: "Unknown provider \(providerID).")
@@ -74,64 +74,75 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         guard let model else {
             throw HTTPError(.serviceUnavailable, message: "\(endpoint.name) has no models available. Is it running?")
         }
-        let summary = await store.create(providerID: providerID, model: model)
-        return try jsonResponse(summary, status: .created)
+        do {
+            let persona = try await store.create(body, providerID: providerID, model: model)
+            return try jsonResponse(persona, status: .created)
+        } catch PersonaStoreError.emptyName {
+            throw HTTPError(.badRequest, message: "Give your persona a name.")
+        }
     }
 
-    api.get("chats/:id") { _, context in
+    api.get("personas/:id") { _, context in
         let id = try uuidParameter(context)
-        guard let chat = await store.get(id) else { throw HTTPError(.notFound) }
-        let detail = ChatDetail(
-            summary: chat.summary,
-            items: DisplayMapping.items(from: chat.messages, reasoningByMessageIndex: chat.reasoningByMessageIndex ?? [:]),
-            activeRunID: await runs.activeRunID(forChat: id)
+        guard let stored = await store.get(id) else { throw HTTPError(.notFound) }
+        let detail = PersonaDetail(
+            persona: stored.persona,
+            items: DisplayMapping.items(from: stored.messages, reasoningByMessageIndex: stored.reasoningByMessageIndex ?? [:]),
+            activeRunID: await runs.activeRunID(forPersona: id)
         )
         return try jsonResponse(detail)
     }
 
-    api.put("chats/:id/model") { request, context in
+    api.patch("personas/:id") { request, context in
         let id = try uuidParameter(context)
-        let body = try await request.decode(as: ChangeModelRequest.self, context: context)
-        guard config.provider(body.providerID) != nil else {
-            throw HTTPError(.badRequest, message: "Unknown provider \(body.providerID).")
+        let changes = try await request.decode(as: UpdatePersonaRequest.self, context: context)
+        let changesModel = changes.providerID != nil || changes.model != nil
+        let changesBehavior = changesModel || changes.instructions != nil || changes.disabledCapabilities != nil || changes.name != nil
+        if changesModel {
+            guard let providerID = changes.providerID, changes.model != nil else {
+                throw HTTPError(.badRequest, message: "Send providerID and model together.")
+            }
+            guard config.provider(providerID) != nil else {
+                throw HTTPError(.badRequest, message: "Unknown provider \(providerID).")
+            }
         }
-        if await runs.activeRunID(forChat: id) != nil {
-            throw HTTPError(.conflict, message: "Wait for the current reply to finish before switching models.")
+        if changesBehavior, await runs.activeRunID(forPersona: id) != nil {
+            throw HTTPError(.conflict, message: "Wait for the current reply to finish before changing this persona.")
         }
-        guard let summary = await store.changeModel(of: id, providerID: body.providerID, model: body.model) else {
-            throw HTTPError(.notFound)
-        }
-        return try jsonResponse(summary)
+        guard let persona = await store.update(id, with: changes) else { throw HTTPError(.notFound) }
+        return try jsonResponse(persona)
     }
 
-    api.patch("chats/:id") { request, context in
+    api.delete("personas/:id/messages") { _, context in
         let id = try uuidParameter(context)
-        let changes = try await request.decode(as: UpdateChatRequest.self, context: context)
-        guard let summary = await store.update(id, with: changes) else { throw HTTPError(.notFound) }
-        return try jsonResponse(summary)
+        if await runs.activeRunID(forPersona: id) != nil {
+            throw HTTPError(.conflict, message: "Wait for the current reply to finish before clearing the conversation.")
+        }
+        guard let persona = await store.clearMessages(of: id) else { throw HTTPError(.notFound) }
+        return try jsonResponse(persona)
     }
 
-    api.delete("chats/:id") { _, context in
+    api.delete("personas/:id") { _, context in
         let id = try uuidParameter(context)
-        if let runID = await runs.activeRunID(forChat: id) {
+        if let runID = await runs.activeRunID(forPersona: id) {
             await runs.cancel(runID: runID)
         }
         await store.delete(id)
         return Response(status: .noContent)
     }
 
-    api.post("chats/:id/messages") { request, context in
+    api.post("personas/:id/messages") { request, context in
         let id = try uuidParameter(context)
         let body = try await request.decode(as: SendMessageRequest.self, context: context)
         let text = body.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw HTTPError(.badRequest, message: "Message is empty.") }
         do {
-            let runID = try await runs.start(chatID: id, text: text)
+            let runID = try await runs.start(personaID: id, text: text)
             return try jsonResponse(StartRunResponse(runID: runID), status: .accepted)
-        } catch RunError.chatNotFound {
+        } catch RunError.personaNotFound {
             throw HTTPError(.notFound)
         } catch RunError.alreadyRunning {
-            throw HTTPError(.conflict, message: "This chat already has a run in progress.")
+            throw HTTPError(.conflict, message: "This persona is already replying.")
         } catch RunError.unknownProvider(let id) {
             throw HTTPError(.badRequest, message: "Unknown provider \(id).")
         }

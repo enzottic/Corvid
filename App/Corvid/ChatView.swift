@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ChatView: View {
     let model: ChatViewModel
+    let edit: () -> Void
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
     @AppStorage(PreferenceKey.showsThinking) private var showsThinking = true
@@ -10,6 +11,9 @@ struct ChatView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
+                if model.allItems.isEmpty, !model.isRunning, model.errorMessage == nil {
+                    greeting
+                }
                 let segments = TranscriptSegment.group(model.allItems)
                 ForEach(segments) { segment in
                     switch segment {
@@ -51,7 +55,7 @@ struct ChatView: View {
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) { composer }
-        .navigationTitle(model.title)
+        .navigationTitle(model.name)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -71,16 +75,24 @@ struct ChatView: View {
     private var headerItem: some ToolbarContent {
         #if os(iOS)
         ToolbarItem(placement: .principal) {
-            HStack(spacing: 8) {
-                ChatAvatar(chatID: model.chatID, size: 24)
-                Text(model.title)
-                    .font(.headline)
-                    .lineLimit(1)
+            Button(action: edit) {
+                HStack(spacing: 8) {
+                    PersonaAvatar(style: model.avatar, size: 24)
+                    Text(model.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                }
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Edit \(model.name)")
         }
         #else
         ToolbarItem(placement: .navigation) {
-            ChatAvatar(chatID: model.chatID, size: 22)
+            Button(action: edit) {
+                PersonaAvatar(style: model.avatar, size: 22)
+            }
+            .buttonStyle(.plain)
+            .help("Edit \(model.name)")
         }
         #endif
     }
@@ -88,7 +100,7 @@ struct ChatView: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message", text: $draft, axis: .vertical)
+                TextField("Message \(model.name)", text: $draft, axis: .vertical)
                     .lineLimit(1...6)
                     .textFieldStyle(.plain)
                     .focused($composerFocused)
@@ -131,6 +143,21 @@ struct ChatView: View {
         .foregroundStyle(.tint)
     }
 
+    private var greeting: some View {
+        VStack(spacing: 10) {
+            PersonaAvatar(style: model.avatar, size: 64)
+            Text(model.name)
+                .font(.title2.weight(.semibold))
+            Text("Say hi to start your conversation.")
+                .foregroundStyle(.secondary)
+            Button("Edit Persona", systemImage: "slider.horizontal.3", action: edit)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
+    }
+
     private func send() {
         let text = draft
         draft = ""
@@ -142,6 +169,7 @@ struct ModelMenu: View {
     @Environment(ModelCatalog.self) private var catalog
     let currentProviderID: String
     let currentModel: String
+    var placeholder = "Model"
     let select: (_ providerID: String, _ model: String) -> Void
 
     var body: some View {
@@ -163,7 +191,7 @@ struct ModelMenu: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Text(currentModel.isEmpty ? "Model" : currentModel)
+                Text(currentModel.isEmpty ? placeholder : currentModel)
                 Image(systemName: "chevron.up.chevron.down")
                     .imageScale(.small)
             }

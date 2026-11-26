@@ -63,30 +63,32 @@ public final class CorvidAPI: Sendable {
         try await get("api/models")
     }
 
-    public func listChats() async throws -> [ChatSummary] {
-        try await get("api/chats")
+    public func listPersonas() async throws -> [Persona] {
+        try await get("api/personas")
     }
 
-    public func createChat(providerID: String? = nil, model: String? = nil) async throws -> ChatSummary {
-        var req = request("POST", "api/chats")
-        req.httpBody = try JSONEncoder.corvid.encode(CreateChatRequest(providerID: providerID, model: model))
+    public func createPersona(_ body: CreatePersonaRequest) async throws -> Persona {
+        var req = request("POST", "api/personas")
+        req.httpBody = try JSONEncoder.corvid.encode(body)
         return try await decode(send(req))
     }
 
-    public func chat(_ id: UUID) async throws -> ChatDetail {
-        try await get("api/chats/\(id.uuidString)")
+    public func persona(_ id: UUID) async throws -> PersonaDetail {
+        try await get("api/personas/\(id.uuidString)")
     }
 
-    public func changeModel(of chatID: UUID, providerID: String, model: String) async throws -> ChatSummary {
-        var req = request("PUT", "api/chats/\(chatID.uuidString)/model")
-        req.httpBody = try JSONEncoder.corvid.encode(ChangeModelRequest(providerID: providerID, model: model))
+    public func updatePersona(_ id: UUID, _ changes: UpdatePersonaRequest) async throws -> Persona {
+        var req = request("PATCH", "api/personas/\(id.uuidString)")
+        req.httpBody = try JSONEncoder.corvid.encode(changes)
         return try await decode(send(req))
     }
 
-    public func updateChat(_ chatID: UUID, title: String? = nil, isPinned: Bool? = nil) async throws -> ChatSummary {
-        var req = request("PATCH", "api/chats/\(chatID.uuidString)")
-        req.httpBody = try JSONEncoder.corvid.encode(UpdateChatRequest(title: title, isPinned: isPinned))
-        return try await decode(send(req))
+    public func clearConversation(of id: UUID) async throws -> Persona {
+        try await decode(send(request("DELETE", "api/personas/\(id.uuidString)/messages")))
+    }
+
+    public func deletePersona(_ id: UUID) async throws {
+        _ = try await send(request("DELETE", "api/personas/\(id.uuidString)"))
     }
 
     public func memories() async throws -> [MemoryFact] {
@@ -101,12 +103,8 @@ public final class CorvidAPI: Sendable {
         _ = try await send(request("DELETE", "api/memory"))
     }
 
-    public func deleteChat(_ id: UUID) async throws {
-        _ = try await send(request("DELETE", "api/chats/\(id.uuidString)"))
-    }
-
-    public func sendMessage(_ text: String, to chatID: UUID) async throws -> UUID {
-        var req = request("POST", "api/chats/\(chatID.uuidString)/messages")
+    public func sendMessage(_ text: String, to personaID: UUID) async throws -> UUID {
+        var req = request("POST", "api/personas/\(personaID.uuidString)/messages")
         req.httpBody = try JSONEncoder.corvid.encode(SendMessageRequest(text: text))
         let response: StartRunResponse = try await decode(send(req))
         return response.runID

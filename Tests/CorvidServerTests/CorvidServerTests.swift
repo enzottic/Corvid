@@ -31,7 +31,7 @@ final class DisplayMappingTests: XCTestCase {
 
 final class RunTests: XCTestCase {
     func testSubscriberReplaysAfterSequenceThenReceivesLiveEvents() async {
-        let run = Run(chatID: UUID())
+        let run = Run(personaID: UUID())
         await run.publish(.textDelta(text: "a"))
         await run.publish(.textDelta(text: "b"))
 
@@ -47,7 +47,7 @@ final class RunTests: XCTestCase {
     }
 
     func testSubscribingToFinishedRunReplaysAndEnds() async {
-        let run = Run(chatID: UUID())
+        let run = Run(personaID: UUID())
         await run.publish(.textDelta(text: "a"))
         await run.publish(.done)
 
@@ -58,71 +58,118 @@ final class RunTests: XCTestCase {
     }
 }
 
-final class ChatStoreTests: XCTestCase {
-    func testTitleComesFromFirstLineAndIsTruncated() {
-        XCTAssertEqual(ChatStore.title(from: "Plan my week\nwith details"), "Plan my week")
-        XCTAssertEqual(ChatStore.title(from: String(repeating: "x", count: 60)).count, 49)
+final class PersonaStoreTests: XCTestCase {
+    private func makeStore() -> (PersonaStore, URL) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        return (PersonaStore(directory: directory), directory)
     }
 
-    func testChatsPersistAcrossInstances() async {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let summary = await ChatStore(directory: directory).create(providerID: "omlx", model: "m")
-        await ChatStore(directory: directory).append(.text(role: .user, "Hello"), to: summary.id)
+    func testPersonasPersistAcrossInstancesAndKeepTheirName() async throws {
+        let (store, directory) = makeStore()
+        let persona = try await store.create(
+            CreatePersonaRequest(name: "  Ada ", instructions: " A programmer. \n", disabledCapabilities: [.web]),
+            providerID: "omlx", model: "m"
+        )
+        await PersonaStore(directory: directory).append(.text(role: .user, "Hello"), to: persona.id)
 
-        let reloaded = await ChatStore(directory: directory).get(summary.id)
+        let reloaded = await PersonaStore(directory: directory).get(persona.id)
         XCTAssertEqual(reloaded?.messages.count, 1)
-        XCTAssertEqual(reloaded?.summary.title, "Hello")
-        XCTAssertEqual(reloaded?.summary.preview, "Hello")
+        XCTAssertEqual(reloaded?.persona.name, "Ada")
+        XCTAssertEqual(reloaded?.persona.instructions, "A programmer.")
+        XCTAssertEqual(reloaded?.persona.disabledCapabilities, [.web])
+        XCTAssertEqual(reloaded?.persona.preview, "Hello")
     }
-}
 
-final class ChangeModelTests: XCTestCase {
-    func testChangingModelKeepsHistoryAndPersists() async {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let store = ChatStore(directory: directory)
-        let summary = await store.create(providerID: "omlx", model: "a")
-        await store.append(.text(role: .user, "Hello"), to: summary.id)
+    func testBlankNamesAreRejected() async {
+        let (store, _) = makeStore()
+        do {
+            _ = try await store.create(CreatePersonaRequest(name: "   "), providerID: "omlx", model: "m")
+            XCTFail("Expected an error")
+        } catch {
+            XCTAssertEqual(error as? PersonaStoreError, .emptyName)
+        }
+    }
 
-        _ = await store.changeModel(of: summary.id, providerID: "ollama", model: "b")
+    func testUpdatingKeepsHistoryAndIgnoresBlankName() async throws {
+        let (store, directory) = makeStore()
+        let persona = try await store.create(CreatePersonaRequest(name: "Ada"), providerID: "omlx", model: "a")
+        await store.append(.text(role: .user, "Hello"), to: persona.id)
 
-        let reloaded = await ChatStore(directory: directory).get(summary.id)
-        XCTAssertEqual(reloaded?.summary.providerID, "ollama")
-        XCTAssertEqual(reloaded?.summary.model, "b")
+        _ = await store.update(persona.id, with: UpdatePersonaRequest(
+            name: " ", instructions: "Terse.", avatar: AvatarStyle(symbol: "book", color: "green"),
+            providerID: "ollama", model: "b"
+        ))
+
+        let reloaded = await PersonaStore(directory: directory).get(persona.id)
+        XCTAssertEqual(reloaded?.persona.name, "Ada")
+        XCTAssertEqual(reloaded?.persona.instructions, "Terse.")
+        XCTAssertEqual(reloaded?.persona.avatar.symbol, "book")
+        XCTAssertEqual(reloaded?.persona.providerID, "ollama")
+        XCTAssertEqual(reloaded?.persona.model, "b")
         XCTAssertEqual(reloaded?.messages.count, 1)
+    }
+
+    func testClearingWipesMessagesButKeepsThePersona() async throws {
+        let (store, directory) = makeStore()
+        let persona = try await store.create(CreatePersonaRequest(name: "Ada"), providerID: "omlx", model: "m")
+        await store.append(.text(role: .user, "Hi"), to: persona.id)
+        await store.append(.text(role: .assistant, "Hey"), reasoning: "Greet.", to: persona.id)
+
+        _ = await store.clearMessages(of: persona.id)
+
+        let reloaded = await PersonaStore(directory: directory).get(persona.id)
+        XCTAssertEqual(reloaded?.persona.name, "Ada")
+        XCTAssertEqual(reloaded?.messages.count, 0)
+        XCTAssertNil(reloaded?.reasoningByMessageIndex)
+        XCTAssertNil(reloaded?.persona.preview)
+    }
+
+    func testPinnedPersonasComeFirst() async throws {
+        let (store, _) = makeStore()
+        let older = try await store.create(CreatePersonaRequest(name: "Old"), providerID: "omlx", model: "m")
+        _ = try await store.create(CreatePersonaRequest(name: "New"), providerID: "omlx", model: "m")
+        _ = await store.update(older.id, with: UpdatePersonaRequest(isPinned: true))
+
+        let list = await store.list()
+        XCTAssertEqual(list.map(\.name), ["Old", "New"])
     }
 }
 
 final class PreviewTests: XCTestCase {
     func testPreviewCollapsesWhitespaceAndSkipsToolMessages() {
-        XCTAssertEqual(ChatStore.preview(of: .text(role: .assistant, "Done.\n\n  All good")), "Done. All good")
-        XCTAssertNil(ChatStore.preview(of: LLMMessage(role: .assistant, contentBlocks: [.toolUse(id: "1", name: "x", input: [:])])))
-        XCTAssertNil(ChatStore.preview(of: LLMMessage(role: .tool, contentBlocks: [.toolResult(toolUseId: "1", content: "r", isError: false)])))
+        XCTAssertEqual(PersonaStore.preview(of: .text(role: .assistant, "Done.\n\n  All good")), "Done. All good")
+        XCTAssertNil(PersonaStore.preview(of: LLMMessage(role: .assistant, contentBlocks: [.toolUse(id: "1", name: "x", input: [:])])))
+        XCTAssertNil(PersonaStore.preview(of: LLMMessage(role: .tool, contentBlocks: [.toolResult(toolUseId: "1", content: "r", isError: false)])))
     }
 }
 
 final class ReasoningTests: XCTestCase {
-    func testReasoningIsStoredBesideItsMessageAndShownBeforeIt() async {
+    private func makePersona(in store: PersonaStore) async throws -> Persona {
+        try await store.create(CreatePersonaRequest(name: "Ada"), providerID: "omlx", model: "m")
+    }
+
+    func testReasoningIsStoredBesideItsMessageAndShownBeforeIt() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let store = ChatStore(directory: directory)
-        let summary = await store.create(providerID: "omlx", model: "m")
-        await store.append(.text(role: .user, "2+2?"), to: summary.id)
-        await store.append(.text(role: .assistant, "4"), reasoning: "\nAdd them.\n", to: summary.id)
+        let store = PersonaStore(directory: directory)
+        let persona = try await makePersona(in: store)
+        await store.append(.text(role: .user, "2+2?"), to: persona.id)
+        await store.append(.text(role: .assistant, "4"), reasoning: "\nAdd them.\n", to: persona.id)
 
-        let chat = await ChatStore(directory: directory).get(summary.id)
-        XCTAssertEqual(chat?.messages.count, 2)
-        XCTAssertEqual(chat?.messages[1].textContent, "4")
+        let stored = await PersonaStore(directory: directory).get(persona.id)
+        XCTAssertEqual(stored?.messages.count, 2)
+        XCTAssertEqual(stored?.messages[1].textContent, "4")
 
-        let items = DisplayMapping.items(from: chat!.messages, reasoningByMessageIndex: chat!.reasoningByMessageIndex ?? [:])
+        let items = DisplayMapping.items(from: stored!.messages, reasoningByMessageIndex: stored!.reasoningByMessageIndex ?? [:])
         XCTAssertEqual(items.map(\.kind), [.user, .reasoning, .assistant])
         XCTAssertEqual(items[1].text, "Add them.")
     }
 
-    func testBlankReasoningIsNotStored() async {
-        let store = ChatStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        let summary = await store.create(providerID: "omlx", model: "m")
-        await store.append(.text(role: .assistant, "Hi"), reasoning: "  \n", to: summary.id)
-        let chat = await store.get(summary.id)
-        XCTAssertNil(chat?.reasoningByMessageIndex)
+    func testBlankReasoningIsNotStored() async throws {
+        let store = PersonaStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let persona = try await makePersona(in: store)
+        await store.append(.text(role: .assistant, "Hi"), reasoning: "  \n", to: persona.id)
+        let stored = await store.get(persona.id)
+        XCTAssertNil(stored?.reasoningByMessageIndex)
     }
 }
 
@@ -171,11 +218,49 @@ final class MemoryStoreTests: XCTestCase {
         let remaining = await MemoryStore(directory: directory).all()
         XCTAssertTrue(remaining.isEmpty)
     }
+}
 
-    func testPromptListsKnownFacts() {
-        let prompt = RunManager.systemPrompt(memories: [MemoryFact(id: UUID(), text: "Has a crow", createdAt: Date())])
+final class PersonaPromptTests: XCTestCase {
+    private struct NamedTool: AgentTool {
+        let name: String
+        let description = ""
+        let inputSchema: JSONObject = [:]
+        let safetyLevel: ToolSafetyLevel = .safe
+        func execute(input: JSONObject) async throws -> String { "" }
+        func humanReadableSummary(for input: JSONObject) -> String { name }
+    }
+
+    private func persona(instructions: String = "", disabled: Set<PersonaCapability> = []) -> Persona {
+        Persona(id: UUID(), name: "Ada", instructions: instructions, providerID: "omlx", model: "m",
+                disabledCapabilities: disabled, updatedAt: Date())
+    }
+
+    private let fact = MemoryFact(id: UUID(), text: "Has a crow", createdAt: Date())
+
+    func testInstructionsComeFirstAndHarnessRulesFollow() {
+        let prompt = PersonaPrompt.build(persona: persona(instructions: "A Rust expert."), memories: [fact])
+        XCTAssertTrue(prompt.hasPrefix("You are Ada"))
+        XCTAssertTrue(prompt.contains("A Rust expert."))
+        XCTAssertTrue(prompt.contains("never invent tool results"))
+        XCTAssertTrue(prompt.contains("web_search"))
         XCTAssertTrue(prompt.contains("- Has a crow"))
-        XCTAssertFalse(RunManager.systemPrompt(memories: []).contains("What you know about the user"))
+        XCTAssertTrue(prompt.contains("Current date and time"))
+    }
+
+    func testBlankInstructionsFallBackToTheDefault() {
+        XCTAssertTrue(PersonaPrompt.build(persona: persona(), memories: []).contains(PersonaPrompt.defaultInstructions))
+        XCTAssertFalse(PersonaPrompt.build(persona: persona(), memories: []).contains("What you know about the user"))
+    }
+
+    func testDisabledCapabilitiesLeaveThePromptAndToolList() {
+        let restricted = persona(disabled: [.web, .memory])
+        let prompt = PersonaPrompt.build(persona: restricted, memories: [fact])
+        XCTAssertFalse(prompt.contains("web_search"))
+        XCTAssertFalse(prompt.contains("Has a crow"))
+
+        let tools = ["current_time", "web_search", "fetch_url", "remember", "forget", "other"].map { NamedTool(name: $0) }
+        XCTAssertEqual(PersonaPrompt.tools(tools, for: restricted).map(\.name), ["current_time", "other"])
+        XCTAssertEqual(PersonaPrompt.tools(tools, for: persona()).count, tools.count)
     }
 }
 
@@ -213,7 +298,7 @@ final class HistoryWindowTests: XCTestCase {
 
 final class ApprovalTests: XCTestCase {
     func testApprovalWaitsForADecision() async throws {
-        let run = Run(chatID: UUID())
+        let run = Run(personaID: UUID())
         let decision = Task { await run.requestApproval(toolName: "shell", summary: "Run ls") }
         let requestID = try await waitForApprovalRequest(in: run)
 
@@ -228,7 +313,7 @@ final class ApprovalTests: XCTestCase {
     }
 
     func testCancellingARunDeniesPendingApprovals() async throws {
-        let run = Run(chatID: UUID())
+        let run = Run(personaID: UUID())
         let decision = Task { await run.requestApproval(toolName: "shell", summary: "Run ls") }
         _ = try await waitForApprovalRequest(in: run)
         await run.cancel()
@@ -266,28 +351,5 @@ final class ErrorMessageTests: XCTestCase {
 
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         XCTAssertTrue(names.contains { $0.hasPrefix("memory.unreadable-") })
-    }
-}
-
-final class ChatManagementTests: XCTestCase {
-    func testRenamingAndPinningPersistAndPinnedChatsComeFirst() async {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let store = ChatStore(directory: directory)
-        let older = await store.create(providerID: "omlx", model: "m")
-        _ = await store.create(providerID: "omlx", model: "m")
-
-        _ = await store.update(older.id, with: UpdateChatRequest(title: "  Trip plans ", isPinned: true))
-        await store.append(.text(role: .user, "Hello"), to: older.id)
-
-        let list = await ChatStore(directory: directory).list()
-        XCTAssertEqual(list.first?.id, older.id)
-        XCTAssertEqual(list.first?.title, "Trip plans")
-        XCTAssertEqual(list.first?.isPinned, true)
-    }
-
-    func testChatsSavedBeforePinningExistedStillLoad() throws {
-        let json = #"{"id":"6A2F825C-6B8D-406F-8C94-867845D5FBA5","title":"Hi","providerID":"omlx","model":"m","updatedAt":"2026-01-01T00:00:00Z"}"#
-        let summary = try JSONDecoder.corvid.decode(ChatSummary.self, from: Data(json.utf8))
-        XCTAssertFalse(summary.isPinned)
     }
 }

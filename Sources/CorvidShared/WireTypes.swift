@@ -12,52 +12,128 @@ public struct MemoryFact: Codable, Sendable, Identifiable, Hashable {
     }
 }
 
-public struct ChatSummary: Codable, Sendable, Identifiable, Hashable {
+/// Something a persona can be allowed to do. Each maps to one or more server tools.
+public enum PersonaCapability: String, Codable, Sendable, CaseIterable, Identifiable {
+    case clock
+    case web
+    case memory
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .clock: return "Clock"
+        case .web: return "Web search"
+        case .memory: return "Memory"
+        }
+    }
+
+    public var explanation: String {
+        switch self {
+        case .clock: return "Check the current date and time."
+        case .web: return "Search the web and read pages."
+        case .memory: return "See and save what Corvid knows about you."
+        }
+    }
+}
+
+public struct AvatarStyle: Codable, Sendable, Hashable {
+    /// An SF Symbol name.
+    public var symbol: String
+    /// A color name the app maps to its palette (e.g. "purple").
+    public var color: String
+
+    public init(symbol: String, color: String) {
+        self.symbol = symbol
+        self.color = color
+    }
+
+    public static let standard = AvatarStyle(symbol: "sparkle", color: "purple")
+}
+
+/// A user-defined agent with one persistent conversation.
+public struct Persona: Codable, Sendable, Identifiable, Hashable {
     public var id: UUID
-    public var title: String
+    public var name: String
+    public var instructions: String
+    public var avatar: AvatarStyle
     public var providerID: String
     public var model: String
+    public var disabledCapabilities: Set<PersonaCapability>
     public var updatedAt: Date
     public var preview: String?
     public var isPinned: Bool
 
     public init(
-        id: UUID, title: String, providerID: String, model: String, updatedAt: Date,
-        preview: String? = nil, isPinned: Bool = false
+        id: UUID, name: String, instructions: String = "", avatar: AvatarStyle = .standard,
+        providerID: String, model: String, disabledCapabilities: Set<PersonaCapability> = [],
+        updatedAt: Date, preview: String? = nil, isPinned: Bool = false
     ) {
         self.id = id
-        self.title = title
+        self.name = name
+        self.instructions = instructions
+        self.avatar = avatar
         self.providerID = providerID
         self.model = model
+        self.disabledCapabilities = disabledCapabilities
         self.updatedAt = updatedAt
         self.preview = preview
         self.isPinned = isPinned
     }
 
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decode(UUID.self, forKey: .id)
-        title = try container.decode(String.self, forKey: .title)
-        providerID = try container.decode(String.self, forKey: .providerID)
-        model = try container.decode(String.self, forKey: .model)
-        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
-        preview = try container.decodeIfPresent(String.self, forKey: .preview)
-        isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+    public func allows(_ capability: PersonaCapability) -> Bool {
+        !disabledCapabilities.contains(capability)
     }
 
-    /// Pinned chats first, then most recently updated.
-    public static func listOrder(_ lhs: ChatSummary, _ rhs: ChatSummary) -> Bool {
+    /// Pinned personas first, then most recently active.
+    public static func listOrder(_ lhs: Persona, _ rhs: Persona) -> Bool {
         if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
         return lhs.updatedAt > rhs.updatedAt
     }
 }
 
-public struct UpdateChatRequest: Codable, Sendable {
-    public var title: String?
+public struct CreatePersonaRequest: Codable, Sendable {
+    public var name: String
+    public var instructions: String
+    public var avatar: AvatarStyle
+    public var providerID: String?
+    public var model: String?
+    public var disabledCapabilities: Set<PersonaCapability>
+
+    public init(
+        name: String, instructions: String = "", avatar: AvatarStyle = .standard,
+        providerID: String? = nil, model: String? = nil, disabledCapabilities: Set<PersonaCapability> = []
+    ) {
+        self.name = name
+        self.instructions = instructions
+        self.avatar = avatar
+        self.providerID = providerID
+        self.model = model
+        self.disabledCapabilities = disabledCapabilities
+    }
+}
+
+/// Fields left nil are unchanged. `providerID` and `model` must be sent together.
+public struct UpdatePersonaRequest: Codable, Sendable {
+    public var name: String?
+    public var instructions: String?
+    public var avatar: AvatarStyle?
+    public var providerID: String?
+    public var model: String?
+    public var disabledCapabilities: Set<PersonaCapability>?
     public var isPinned: Bool?
 
-    public init(title: String? = nil, isPinned: Bool? = nil) {
-        self.title = title
+    public init(
+        name: String? = nil, instructions: String? = nil, avatar: AvatarStyle? = nil,
+        providerID: String? = nil, model: String? = nil,
+        disabledCapabilities: Set<PersonaCapability>? = nil, isPinned: Bool? = nil
+    ) {
+        self.name = name
+        self.instructions = instructions
+        self.avatar = avatar
+        self.providerID = providerID
+        self.model = model
+        self.disabledCapabilities = disabledCapabilities
         self.isPinned = isPinned
     }
 }
@@ -85,35 +161,15 @@ public struct DisplayItem: Codable, Sendable, Identifiable, Hashable {
     }
 }
 
-public struct ChatDetail: Codable, Sendable {
-    public var summary: ChatSummary
+public struct PersonaDetail: Codable, Sendable {
+    public var persona: Persona
     public var items: [DisplayItem]
     public var activeRunID: UUID?
 
-    public init(summary: ChatSummary, items: [DisplayItem], activeRunID: UUID?) {
-        self.summary = summary
+    public init(persona: Persona, items: [DisplayItem], activeRunID: UUID?) {
+        self.persona = persona
         self.items = items
         self.activeRunID = activeRunID
-    }
-}
-
-public struct ChangeModelRequest: Codable, Sendable {
-    public var providerID: String
-    public var model: String
-
-    public init(providerID: String, model: String) {
-        self.providerID = providerID
-        self.model = model
-    }
-}
-
-public struct CreateChatRequest: Codable, Sendable {
-    public var providerID: String?
-    public var model: String?
-
-    public init(providerID: String? = nil, model: String? = nil) {
-        self.providerID = providerID
-        self.model = model
     }
 }
 

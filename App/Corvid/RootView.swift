@@ -1,27 +1,44 @@
 import CorvidClient
 import SwiftUI
 
+/// What the persona editor sheet is showing.
+private enum EditorTarget: Identifiable {
+    case new
+    case edit(Persona)
+
+    var id: String {
+        switch self {
+        case .new: return "new"
+        case .edit(let persona): return persona.id.uuidString
+        }
+    }
+}
+
 struct RootView: View {
     @Environment(ServerConnection.self) private var connection
-    @Environment(ChatListModel.self) private var chatList
+    @Environment(PersonaListModel.self) private var personaList
     @Environment(ModelCatalog.self) private var catalog
     @Environment(ChatSessions.self) private var sessions
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selectedChatID: UUID?
+    @State private var selectedPersonaID: UUID?
     @State private var showingSettings = false
+    @State private var editor: EditorTarget?
 
     var body: some View {
         NavigationSplitView {
-            ChatSidebar(
-                selection: $selectedChatID,
+            PersonaSidebar(
+                selection: $selectedPersonaID,
                 showSettings: { showingSettings = true },
+                newPersona: { editor = .new },
                 refresh: refresh,
-                rename: rename,
+                edit: { editor = .edit($0) },
+                clear: clear,
                 delete: delete
             )
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    NewChatMenu(create: create)
+                    Button("New Persona", systemImage: "plus") { editor = .new }
+                        .keyboardShortcut("n", modifiers: .command)
                 }
                 #if os(iOS)
                 ToolbarItem(placement: .topBarLeading) {
@@ -30,23 +47,36 @@ struct RootView: View {
                 #endif
             }
         } detail: {
-            if let id = selectedChatID {
-                ChatView(model: sessions.session(
-                    for: id,
-                    initialSummary: chatList.chats.first { $0.id == id },
-                    onSummaryChange: chatList.moveToTop
-                ))
-                    .id(id)
+            if let id = selectedPersonaID {
+                ChatView(
+                    model: sessions.session(
+                        for: id,
+                        initialPersona: personaList.persona(id),
+                        onPersonaChange: personaList.moveToTop
+                    ),
+                    edit: { if let persona = personaList.persona(id) { editor = .edit(persona) } }
+                )
+                .id(id)
             } else {
-                ContentUnavailableView("Select or start a chat", systemImage: "sparkles")
+                ContentUnavailableView("Pick a persona", systemImage: "person.2", description: Text("Or make a new one to chat with."))
             }
         }
         .sheet(isPresented: $showingSettings) {
             NavigationStack { SettingsView() }
         }
+        .sheet(item: $editor) { target in
+            NavigationStack {
+                switch target {
+                case .new:
+                    PersonaEditor(persona: nil) { selectedPersonaID = $0.id }
+                case .edit(let persona):
+                    PersonaEditor(persona: persona) { sessions.update($0) }
+                }
+            }
+        }
         .task(id: connection.settings) {
             sessions.closeAll()
-            selectedChatID = nil
+            selectedPersonaID = nil
             await refresh()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -55,119 +85,134 @@ struct RootView: View {
     }
 
     private func refresh() async {
-        async let chats: Void = chatList.refresh()
+        async let personas: Void = personaList.refresh()
         async let models: Void = catalog.refresh()
-        _ = await (chats, models)
+        _ = await (personas, models)
     }
 
-    private func create(providerID: String?, model: String?) async {
-        if let chat = await chatList.create(providerID: providerID, model: model) {
-            selectedChatID = chat.id
+    private func clear(_ persona: Persona) async {
+        if let cleared = await personaList.clearConversation(persona) {
+            sessions.cleared(cleared)
         }
     }
 
-    private func rename(_ chat: ChatSummary, to title: String) async {
-        if let renamed = await chatList.rename(chat, to: title) {
-            sessions.update(renamed)
-        }
-    }
-
-    private func delete(_ chat: ChatSummary) async {
-        sessions.close(chat.id)
-        if selectedChatID == chat.id { selectedChatID = nil }
-        await chatList.delete(chat)
+    private func delete(_ persona: Persona) async {
+        sessions.close(persona.id)
+        if selectedPersonaID == persona.id { selectedPersonaID = nil }
+        await personaList.delete(persona)
     }
 }
 
-private struct ChatSidebar: View {
-    @Environment(ChatListModel.self) private var chatList
+private struct PersonaSidebar: View {
+    @Environment(PersonaListModel.self) private var personaList
     @Binding var selection: UUID?
     let showSettings: () -> Void
+    let newPersona: () -> Void
     let refresh: () async -> Void
-    let rename: (ChatSummary, String) async -> Void
-    let delete: (ChatSummary) async -> Void
+    let edit: (Persona) -> Void
+    let clear: (Persona) async -> Void
+    let delete: (Persona) async -> Void
     @State private var searchText = ""
-    @State private var renaming: ChatSummary?
-    @State private var newTitle = ""
+    @State private var confirming: PendingConfirmation?
 
-    private var visibleChats: [ChatSummary] {
-        guard !searchText.isEmpty else { return chatList.chats }
-        return chatList.chats.filter {
-            $0.title.localizedCaseInsensitiveContains(searchText)
+    private struct PendingConfirmation {
+        enum Action { case clear, delete }
+        let action: Action
+        let persona: Persona
+    }
+
+    private var visiblePersonas: [Persona] {
+        guard !searchText.isEmpty else { return personaList.personas }
+        return personaList.personas.filter {
+            $0.name.localizedCaseInsensitiveContains(searchText)
                 || ($0.preview?.localizedCaseInsensitiveContains(searchText) ?? false)
         }
     }
 
     var body: some View {
-        let pinned = visibleChats.filter(\.isPinned)
-        let others = visibleChats.filter { !$0.isPinned }
+        let pinned = visiblePersonas.filter(\.isPinned)
+        let others = visiblePersonas.filter { !$0.isPinned }
         List(selection: $selection) {
             if pinned.isEmpty {
                 rows(others)
             } else {
                 Section("Pinned") { rows(pinned) }
-                Section("Chats") { rows(others) }
+                Section("Personas") { rows(others) }
             }
         }
-        .navigationTitle("Chats")
+        .navigationTitle("Personas")
         .searchable(text: $searchText, placement: .sidebar)
         .overlay { emptyState }
         .refreshable { await refresh() }
-        .alert("Rename Chat", isPresented: isRenaming) {
-            TextField("Title", text: $newTitle)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") {
-                guard let chat = renaming else { return }
-                Task { await rename(chat, newTitle) }
+        .confirmationDialog(
+            confirmationTitle,
+            isPresented: isConfirming,
+            titleVisibility: .visible,
+            presenting: confirming
+        ) { pending in
+            switch pending.action {
+            case .clear:
+                Button("Clear Conversation", role: .destructive) { Task { await clear(pending.persona) } }
+            case .delete:
+                Button("Delete Persona", role: .destructive) { Task { await delete(pending.persona) } }
+            }
+        } message: { pending in
+            switch pending.action {
+            case .clear: Text("\(pending.persona.name) stays, but every message is erased. This can't be undone.")
+            case .delete: Text("\(pending.persona.name) and the whole conversation are erased. This can't be undone.")
             }
         }
     }
 
-    private func rows(_ chats: [ChatSummary]) -> some View {
-        ForEach(chats) { chat in
-            ChatRow(chat: chat)
-                .tag(chat.id)
+    private var confirmationTitle: String {
+        guard let confirming else { return "" }
+        switch confirming.action {
+        case .clear: return "Clear your conversation with \(confirming.persona.name)?"
+        case .delete: return "Delete \(confirming.persona.name)?"
+        }
+    }
+
+    private var isConfirming: Binding<Bool> {
+        Binding { confirming != nil } set: { if !$0 { confirming = nil } }
+    }
+
+    private func rows(_ personas: [Persona]) -> some View {
+        ForEach(personas) { persona in
+            PersonaRow(persona: persona)
+                .tag(persona.id)
                 .contextMenu {
-                    pinButton(chat)
-                    renameButton(chat)
+                    Button("Edit", systemImage: "slider.horizontal.3") { edit(persona) }
+                    pinButton(persona)
                     Divider()
-                    deleteButton(chat)
+                    Button("Clear Conversation", systemImage: "eraser") {
+                        confirming = PendingConfirmation(action: .clear, persona: persona)
+                    }
+                    deleteButton(persona)
                 }
-                .swipeActions(edge: .leading) { pinButton(chat).tint(.orange) }
+                .swipeActions(edge: .leading) { pinButton(persona).tint(.orange) }
                 .swipeActions(edge: .trailing) {
-                    deleteButton(chat)
-                    renameButton(chat)
+                    deleteButton(persona)
+                    Button("Edit", systemImage: "slider.horizontal.3") { edit(persona) }
                 }
         }
     }
 
-    private var isRenaming: Binding<Bool> {
-        Binding { renaming != nil } set: { if !$0 { renaming = nil } }
-    }
-
-    private func pinButton(_ chat: ChatSummary) -> some View {
-        Button(chat.isPinned ? "Unpin" : "Pin", systemImage: chat.isPinned ? "pin.slash" : "pin") {
-            Task { await chatList.togglePin(chat) }
+    private func pinButton(_ persona: Persona) -> some View {
+        Button(persona.isPinned ? "Unpin" : "Pin", systemImage: persona.isPinned ? "pin.slash" : "pin") {
+            Task { await personaList.togglePin(persona) }
         }
     }
 
-    private func renameButton(_ chat: ChatSummary) -> some View {
-        Button("Rename", systemImage: "pencil") {
-            newTitle = chat.title
-            renaming = chat
-        }
-    }
-
-    private func deleteButton(_ chat: ChatSummary) -> some View {
+    private func deleteButton(_ persona: Persona) -> some View {
         Button("Delete", systemImage: "trash", role: .destructive) {
-            Task { await delete(chat) }
+            confirming = PendingConfirmation(action: .delete, persona: persona)
         }
     }
 
     @ViewBuilder
     private var emptyState: some View {
-        if chatList.chats.isEmpty {
-            if let error = chatList.loadError {
+        if personaList.personas.isEmpty {
+            if let error = personaList.loadError {
                 ContentUnavailableView {
                     Label("Can't reach the server", systemImage: "wifi.exclamationmark")
                 } description: {
@@ -177,51 +222,38 @@ private struct ChatSidebar: View {
                     Button("Retry") { Task { await refresh() } }
                 }
             } else {
-                ContentUnavailableView("No chats yet", systemImage: "bubble.left.and.bubble.right")
-            }
-        }
-    }
-}
-
-private struct NewChatMenu: View {
-    @Environment(ModelCatalog.self) private var catalog
-    let create: (_ providerID: String?, _ model: String?) async -> Void
-
-    var body: some View {
-        Menu("New Chat", systemImage: "square.and.pencil") {
-            ForEach(catalog.reachableProviders) { provider in
-                Section(provider.name) {
-                    ForEach(provider.models, id: \.self) { model in
-                        Button(model) {
-                            Task { await create(provider.id, model) }
-                        }
-                    }
+                ContentUnavailableView {
+                    Label("No personas yet", systemImage: "person.2")
+                } description: {
+                    Text("Make a persona, like a programmer, a tutor or an expert on something you love, and keep one ongoing conversation with it.")
+                } actions: {
+                    Button("New Persona", action: newPersona)
+                        .buttonStyle(.borderedProminent)
                 }
             }
-        } primaryAction: {
-            Task { await create(nil, nil) }
         }
-        .keyboardShortcut("n", modifiers: .command)
     }
 }
 
-private struct ChatRow: View {
-    let chat: ChatSummary
+private struct PersonaRow: View {
+    let persona: Persona
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            ChatAvatar(chatID: chat.id)
+            PersonaAvatar(style: persona.avatar)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(chat.title)
+                    Text(persona.name)
                         .fontWeight(.semibold)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(ChatTimestamp.text(for: chat.updatedAt))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if persona.preview != nil {
+                        Text(ChatTimestamp.text(for: persona.updatedAt))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                Text(chat.preview ?? chat.model)
+                Text(persona.preview ?? "Say hi")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

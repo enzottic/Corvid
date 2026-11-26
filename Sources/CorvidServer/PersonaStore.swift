@@ -1,0 +1,140 @@
+import Foundation
+import CorvidShared
+import SwiftAgentCore
+
+struct StoredPersona: Codable, Sendable {
+    var persona: Persona
+    var messages: [LLMMessage]
+    var reasoningByMessageIndex: [Int: String]?
+}
+
+enum PersonaStoreError: Error, Equatable {
+    case emptyName
+}
+
+actor PersonaStore {
+    private var personas: [UUID: StoredPersona] = [:]
+    private let directory: URL
+
+    init(directory: URL) {
+        self.directory = directory.appendingPathComponent("personas", isDirectory: true)
+        try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
+        let decoder = JSONDecoder.corvid
+        let files = (try? FileManager.default.contentsOfDirectory(at: self.directory, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.pathExtension == "json" {
+            do {
+                let stored = try decoder.decode(StoredPersona.self, from: Data(contentsOf: file))
+                personas[stored.persona.id] = stored
+            } catch {
+                print("WARNING: skipping unreadable persona file \(file.lastPathComponent): \(error)")
+            }
+        }
+    }
+
+    func list() -> [Persona] {
+        personas.values.map(\.persona).sorted(by: Persona.listOrder)
+    }
+
+    func get(_ id: UUID) -> StoredPersona? {
+        personas[id]
+    }
+
+    func create(_ request: CreatePersonaRequest, providerID: String, model: String) throws -> Persona {
+        guard let name = Self.cleanName(request.name) else { throw PersonaStoreError.emptyName }
+        let persona = Persona(
+            id: UUID(),
+            name: name,
+            instructions: request.instructions.trimmingCharacters(in: .whitespacesAndNewlines),
+            avatar: request.avatar,
+            providerID: providerID,
+            model: model,
+            disabledCapabilities: request.disabledCapabilities,
+            updatedAt: Date()
+        )
+        personas[persona.id] = StoredPersona(persona: persona, messages: [])
+        persist(persona.id)
+        return persona
+    }
+
+    /// Applies the non-nil fields. A blank name is ignored rather than saved.
+    func update(_ id: UUID, with changes: UpdatePersonaRequest) -> Persona? {
+        guard var stored = personas[id] else { return nil }
+        if let name = changes.name.flatMap(Self.cleanName) {
+            stored.persona.name = name
+        }
+        if let instructions = changes.instructions {
+            stored.persona.instructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let avatar = changes.avatar {
+            stored.persona.avatar = avatar
+        }
+        if let providerID = changes.providerID, let model = changes.model {
+            stored.persona.providerID = providerID
+            stored.persona.model = model
+        }
+        if let disabled = changes.disabledCapabilities {
+            stored.persona.disabledCapabilities = disabled
+        }
+        if let isPinned = changes.isPinned {
+            stored.persona.isPinned = isPinned
+        }
+        personas[id] = stored
+        persist(id)
+        return stored.persona
+    }
+
+    /// Wipes the conversation but keeps the persona.
+    func clearMessages(of id: UUID) -> Persona? {
+        guard var stored = personas[id] else { return nil }
+        stored.messages = []
+        stored.reasoningByMessageIndex = nil
+        stored.persona.preview = nil
+        personas[id] = stored
+        persist(id)
+        return stored.persona
+    }
+
+    func delete(_ id: UUID) {
+        personas[id] = nil
+        try? FileManager.default.removeItem(at: fileURL(id))
+    }
+
+    func append(_ message: LLMMessage, reasoning: String? = nil, to id: UUID) {
+        guard var stored = personas[id] else { return }
+        if let reasoning, !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            stored.reasoningByMessageIndex = (stored.reasoningByMessageIndex ?? [:])
+                .merging([stored.messages.count: reasoning]) { $1 }
+        }
+        stored.messages.append(message)
+        stored.persona.updatedAt = Date()
+        if let preview = Self.preview(of: message) {
+            stored.persona.preview = preview
+        }
+        personas[id] = stored
+        persist(id)
+    }
+
+    private func persist(_ id: UUID) {
+        guard let stored = personas[id], let data = try? JSONEncoder.corvid.encode(stored) else { return }
+        try? data.write(to: fileURL(id), options: .atomic)
+    }
+
+    private func fileURL(_ id: UUID) -> URL {
+        directory.appendingPathComponent("\(id.uuidString).json")
+    }
+
+    static func cleanName(_ name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return trimmed.count > 40 ? String(trimmed.prefix(40)) : trimmed
+    }
+
+    static func preview(of message: LLMMessage) -> String? {
+        guard message.role == .user || message.role == .assistant else { return nil }
+        let text = message.textContent
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return nil }
+        return text.count > 120 ? String(text.prefix(120)) + "…" : text
+    }
+}

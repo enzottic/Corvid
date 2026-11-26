@@ -4,7 +4,7 @@ import SwiftAgentCore
 
 actor Run {
     let id: UUID
-    let chatID: UUID
+    let personaID: UUID
     let startedAt = Date()
     private(set) var log: [SequencedEvent] = []
     private(set) var isFinished = false
@@ -13,9 +13,9 @@ actor Run {
     private var task: Task<Void, Never>?
     static let approvalTimeout: Duration = .seconds(600)
 
-    init(id: UUID = UUID(), chatID: UUID) {
+    init(id: UUID = UUID(), personaID: UUID) {
         self.id = id
-        self.chatID = chatID
+        self.personaID = personaID
     }
 
     func attach(_ task: Task<Void, Never>) {
@@ -88,20 +88,20 @@ actor Run {
 }
 
 enum RunError: Error {
-    case chatNotFound
+    case personaNotFound
     case alreadyRunning(UUID)
     case unknownProvider(String)
 }
 
 actor RunManager {
-    private let store: ChatStore
+    private let store: PersonaStore
     private let config: ServerConfig
     private let tools: [AgentTool]
     private let memory: MemoryStore
     private var runs: [UUID: Run] = [:]
-    private var activeRunByChat: [UUID: UUID] = [:]
+    private var activeRunByPersona: [UUID: UUID] = [:]
 
-    init(store: ChatStore, config: ServerConfig, tools: [AgentTool], memory: MemoryStore) {
+    init(store: PersonaStore, config: ServerConfig, tools: [AgentTool], memory: MemoryStore) {
         self.store = store
         self.config = config
         self.tools = tools
@@ -112,26 +112,27 @@ actor RunManager {
         runs[id]
     }
 
-    func activeRunID(forChat chatID: UUID) -> UUID? {
-        activeRunByChat[chatID]
+    func activeRunID(forPersona personaID: UUID) -> UUID? {
+        activeRunByPersona[personaID]
     }
 
-    func start(chatID: UUID, text: String) async throws -> UUID {
-        guard let chat = await store.get(chatID) else { throw RunError.chatNotFound }
-        guard let endpoint = config.provider(chat.summary.providerID) else { throw RunError.unknownProvider(chat.summary.providerID) }
-        if let existing = activeRunByChat[chatID] { throw RunError.alreadyRunning(existing) }
+    func start(personaID: UUID, text: String) async throws -> UUID {
+        guard let stored = await store.get(personaID) else { throw RunError.personaNotFound }
+        let persona = stored.persona
+        guard let endpoint = config.provider(persona.providerID) else { throw RunError.unknownProvider(persona.providerID) }
+        if let existing = activeRunByPersona[personaID] { throw RunError.alreadyRunning(existing) }
 
         pruneFinishedRuns()
 
-        let run = Run(chatID: chatID)
+        let run = Run(personaID: personaID)
         runs[run.id] = run
-        activeRunByChat[chatID] = run.id
+        activeRunByPersona[personaID] = run.id
 
-        let history = HistoryWindow.fit(chat.messages, tokenBudget: config.historyTokenBudget)
+        let history = HistoryWindow.fit(stored.messages, tokenBudget: config.historyTokenBudget)
         let loopConfig = AgentLoopConfig(
-            provider: ProviderFactory.make(endpoint, model: chat.summary.model, useToolFallback: config.useToolFallback),
-            tools: tools,
-            buildSystemPrompt: { [memory] in Self.systemPrompt(memories: await memory.all()) },
+            provider: ProviderFactory.make(endpoint, model: persona.model, useToolFallback: config.useToolFallback),
+            tools: PersonaPrompt.tools(tools, for: persona),
+            buildSystemPrompt: { [memory] in PersonaPrompt.build(persona: persona, memories: await memory.all()) },
             confirmationHandler: { [run] toolName, summary in
                 await run.requestApproval(toolName: toolName, summary: summary)
             },
@@ -154,10 +155,10 @@ actor RunManager {
                     if alreadyStored > 0 {
                         alreadyStored -= 1
                     } else if message.role == .assistant {
-                        await store.append(message, reasoning: pendingReasoning, to: chatID)
+                        await store.append(message, reasoning: pendingReasoning, to: personaID)
                         pendingReasoning = ""
                     } else {
-                        await store.append(message, to: chatID)
+                        await store.append(message, to: personaID)
                     }
                 case .messageTextDelta(let delta):
                     await run.publish(.textDelta(text: delta))
@@ -202,35 +203,15 @@ actor RunManager {
     }
 
     private func finished(_ run: Run) {
-        if activeRunByChat[run.chatID] == run.id {
-            activeRunByChat[run.chatID] = nil
+        if activeRunByPersona[run.personaID] == run.id {
+            activeRunByPersona[run.personaID] = nil
         }
     }
 
     private func pruneFinishedRuns() {
         let cutoff = Date().addingTimeInterval(-600)
-        for (id, run) in runs where run.startedAt < cutoff && !activeRunByChat.values.contains(id) {
+        for (id, run) in runs where run.startedAt < cutoff && !activeRunByPersona.values.contains(id) {
             runs[id] = nil
         }
-    }
-
-    static func systemPrompt(memories: [MemoryFact]) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .full
-        formatter.timeStyle = .short
-        let knownFacts = memories.isEmpty
-            ? ""
-            : "\nWhat you know about the user:\n" + memories.map { "- \($0.text)" }.joined(separator: "\n") + "\n"
-        return """
-        You are Corvid, an always-on agent meant to help the user with a variety of tasks.
-        Keep replies short: usually one to three sentences. Do not use markdown unless the user asks.
-        Sound natural and casual, skip filler and preambles, and ask a quick follow-up if something's unclear.
-        Use the available tools when they help you answer accurately; never invent tool results.
-        Before you search the web or fetch a page, start your reply with a short casual heads-up like "One sec, checking." so the user knows you're on it.
-        Use web_search for anything current or that you're unsure of, then fetch_url if the snippets aren't enough.
-        When the user shares something lasting about themselves (preferences, people, pets, plans), save it with remember without making a fuss about it. Use forget when they ask you to drop something.
-        \(knownFacts)
-        Current date and time: \(formatter.string(from: Date())).
-        """
     }
 }

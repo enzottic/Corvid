@@ -12,7 +12,7 @@ enum MemoryToolError: LocalizedError {
 struct RememberTool: AgentTool {
     let memory: MemoryStore
     let name = "remember"
-    let description = "Save a lasting fact about the user (preferences, people, pets, plans) so you know it in future chats. Write it as a short third-person note, e.g. \"Is a Steelers fan\"."
+    let description = "Save a lasting fact about the user (preferences, people, pets, plans) so you and the user's other personas know it later. Write it as a short third-person note, e.g. \"Is a Steelers fan\"."
     let safetyLevel: ToolSafetyLevel = .safe
     let inputSchema: JSONObject = [
         "type": .string("object"),

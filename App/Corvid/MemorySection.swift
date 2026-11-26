@@ -42,7 +42,7 @@ struct MemorySection: View {
         } header: {
             Text("Memory")
         } footer: {
-            Text("Things Corvid remembers about you across chats. Swipe or right-click a fact to forget it.")
+            Text("Things your personas remember about you. Every persona with Memory turned on can see these. Swipe or right-click a fact to forget it.")
         }
         .task(id: connection.settings) { await load() }
     }

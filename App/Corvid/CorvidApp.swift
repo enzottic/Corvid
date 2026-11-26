@@ -3,14 +3,14 @@ import SwiftUI
 @main
 struct CorvidApp: App {
     @State private var connection: ServerConnection
-    @State private var chatList: ChatListModel
+    @State private var personaList: PersonaListModel
     @State private var catalog: ModelCatalog
     @State private var sessions: ChatSessions
 
     init() {
         let connection = ServerConnection()
         _connection = State(initialValue: connection)
-        _chatList = State(initialValue: ChatListModel(connection: connection))
+        _personaList = State(initialValue: PersonaListModel(connection: connection))
         _catalog = State(initialValue: ModelCatalog(connection: connection))
         _sessions = State(initialValue: ChatSessions(connection: connection))
     }
@@ -19,7 +19,7 @@ struct CorvidApp: App {
         WindowGroup {
             RootView()
                 .environment(connection)
-                .environment(chatList)
+                .environment(personaList)
                 .environment(catalog)
                 .environment(sessions)
         }

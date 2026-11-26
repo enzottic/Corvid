@@ -6,7 +6,7 @@ import SwiftAgentCore
 struct CorvidServer {
     static func main() async throws {
         let config = ServerConfig.fromEnvironment()
-        let store = ChatStore(directory: config.dataDirectory)
+        let store = PersonaStore(directory: config.dataDirectory)
         let memory = MemoryStore(directory: config.dataDirectory)
         let tools: [AgentTool] = [
             CurrentTimeTool(), WebSearchTool(), FetchURLTool(), RememberTool(memory: memory), ForgetTool(memory: memory),

@@ -1,6 +1,6 @@
 # Corvid
 
-A native agent harness for local models. A Swift server on your Mac runs the agent loop; a SwiftUI app (iOS, iPadOS, macOS) streams from it.
+A native agent harness for local models, built around Personas: agents you define (a programmer, a tutor, an expert on anything) that each keep one ongoing conversation with you. A Swift server on your Mac runs the agent loop; a SwiftUI app (iOS, iPadOS, macOS) streams from it.
 
 ```
 SwiftUI app ──SSE──▶ corvid-server (Hummingbird) ──▶ oMLX / Ollama (OpenAI-compatible)
@@ -24,7 +24,7 @@ Start at least one model server:
 - **oMLX** (default): start its server from the oMLX app, or run `omlx start`. It listens on `127.0.0.1:8000`.
 - **Ollama**: `brew install ollama && ollama serve`, then `ollama pull qwen3:8b`.
 
-The New Chat button's menu lists every model from each running provider.
+Each persona picks its model from any running provider when you create or edit it.
 
 ## Run the server
 
@@ -46,7 +46,7 @@ swift run corvid-server
 | `CORVID_HISTORY_TOKENS` | `128000` (older turns are dropped past this) |
 | `CORVID_DATA_DIR` | `~/Library/Application Support/Corvid` |
 
-Chats are stored as JSON files under the data directory.
+Each persona and its conversation is stored as a JSON file under `personas/` in the data directory. Shared memory lives in `memory.json`.
 
 ## Run the app
 
@@ -64,10 +64,10 @@ Open `App/Corvid.xcodeproj`, set your team under Signing, and run on a simulator
 | Method | Path | |
 |---|---|---|
 | GET | `/api/models` | models from each provider |
-| GET / POST | `/api/chats` | list / create |
-| GET / DELETE | `/api/chats/:id` | detail (includes `activeRunID`) / delete |
-| PUT | `/api/chats/:id/model` | switch the chat's provider and model |
-| POST | `/api/chats/:id/messages` | start a run, returns `runID` |
+| GET / POST | `/api/personas` | list / create (name, instructions, avatar, model, disabled capabilities) |
+| GET / PATCH / DELETE | `/api/personas/:id` | detail (includes `activeRunID`) / edit / delete |
+| DELETE | `/api/personas/:id/messages` | clear the conversation, keep the persona |
+| POST | `/api/personas/:id/messages` | start a run, returns `runID` |
 | GET | `/api/runs/:id/events?after=N` | SSE stream, resumable |
 | POST | `/api/runs/:id/cancel` | stop a run |
 

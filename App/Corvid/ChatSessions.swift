@@ -2,10 +2,11 @@ import Foundation
 import CorvidClient
 import Observation
 
+/// Keeps one live conversation model per persona so streams survive switching between them.
 @Observable
 @MainActor
 final class ChatSessions {
-    @ObservationIgnored private var sessionsByChatID: [UUID: ChatViewModel] = [:]
+    @ObservationIgnored private var sessionsByPersonaID: [UUID: ChatViewModel] = [:]
     @ObservationIgnored private let connection: ServerConnection
 
     init(connection: ServerConnection) {
@@ -13,31 +14,35 @@ final class ChatSessions {
     }
 
     func session(
-        for chatID: UUID,
-        initialSummary: ChatSummary? = nil,
-        onSummaryChange: @escaping (ChatSummary) -> Void
+        for personaID: UUID,
+        initialPersona: Persona? = nil,
+        onPersonaChange: @escaping (Persona) -> Void
     ) -> ChatViewModel {
-        if let existing = sessionsByChatID[chatID] { return existing }
+        if let existing = sessionsByPersonaID[personaID] { return existing }
         let session = ChatViewModel(
-            chatID: chatID,
-            initialSummary: initialSummary,
+            personaID: personaID,
+            initialPersona: initialPersona,
             api: connection.api,
-            onSummaryChange: onSummaryChange
+            onPersonaChange: onPersonaChange
         )
-        sessionsByChatID[chatID] = session
+        sessionsByPersonaID[personaID] = session
         return session
     }
 
-    func update(_ summary: ChatSummary) {
-        sessionsByChatID[summary.id]?.update(with: summary)
+    func update(_ persona: Persona) {
+        sessionsByPersonaID[persona.id]?.update(with: persona)
     }
 
-    func close(_ chatID: UUID) {
-        sessionsByChatID.removeValue(forKey: chatID)?.stopListening()
+    func cleared(_ persona: Persona) {
+        sessionsByPersonaID[persona.id]?.conversationCleared(persona)
+    }
+
+    func close(_ personaID: UUID) {
+        sessionsByPersonaID.removeValue(forKey: personaID)?.stopListening()
     }
 
     func closeAll() {
-        sessionsByChatID.values.forEach { $0.stopListening() }
-        sessionsByChatID.removeAll()
+        sessionsByPersonaID.values.forEach { $0.stopListening() }
+        sessionsByPersonaID.removeAll()
     }
 }
