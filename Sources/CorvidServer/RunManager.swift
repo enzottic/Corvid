@@ -72,13 +72,15 @@ actor RunManager {
     private let store: ChatStore
     private let config: ServerConfig
     private let tools: [AgentTool]
+    private let memory: MemoryStore
     private var runs: [UUID: Run] = [:]
     private var activeRunByChat: [UUID: UUID] = [:]
 
-    init(store: ChatStore, config: ServerConfig, tools: [AgentTool]) {
+    init(store: ChatStore, config: ServerConfig, tools: [AgentTool], memory: MemoryStore) {
         self.store = store
         self.config = config
         self.tools = tools
+        self.memory = memory
     }
 
     func run(_ id: UUID) -> Run? {
@@ -104,7 +106,7 @@ actor RunManager {
         let loopConfig = AgentLoopConfig(
             provider: ProviderFactory.make(endpoint, model: chat.summary.model, useToolFallback: config.useToolFallback),
             tools: tools,
-            buildSystemPrompt: { Self.systemPrompt() },
+            buildSystemPrompt: { [memory] in Self.systemPrompt(memories: await memory.all()) },
             confirmationHandler: { _, _ in false },
             llmCallTimeout: 300
         )
@@ -169,15 +171,22 @@ actor RunManager {
         }
     }
 
-    static func systemPrompt() -> String {
+    static func systemPrompt(memories: [MemoryFact]) -> String {
         let formatter = DateFormatter()
         formatter.dateStyle = .full
         formatter.timeStyle = .short
+        let knownFacts = memories.isEmpty
+            ? ""
+            : "\nWhat you know about the user:\n" + memories.map { "- \($0.text)" }.joined(separator: "\n") + "\n"
         return """
-        You are Corvid, an always-on agent mean to help the user with a variety of tasks.
+        You are Corvid, an always-on agent meant to help the user with a variety of tasks.
         Keep replies short: usually one to three sentences. Do not use markdown unless the user asks.
         Sound natural and casual, skip filler and preambles, and ask a quick follow-up if something's unclear.
         Use the available tools when they help you answer accurately; never invent tool results.
+        Before you search the web or fetch a page, start your reply with a short casual heads-up like "One sec, checking." so the user knows you're on it.
+        Use web_search for anything current or that you're unsure of, then fetch_url if the snippets aren't enough.
+        When the user shares something lasting about themselves (preferences, people, pets, plans), save it with remember without making a fuss about it. Use forget when they ask you to drop something.
+        \(knownFacts)
         Current date and time: \(formatter.string(from: Date())).
         """
     }

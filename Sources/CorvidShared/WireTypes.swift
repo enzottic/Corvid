@@ -1,5 +1,17 @@
 import Foundation
 
+public struct MemoryFact: Codable, Sendable, Identifiable, Hashable {
+    public var id: UUID
+    public var text: String
+    public var createdAt: Date
+
+    public init(id: UUID, text: String, createdAt: Date) {
+        self.id = id
+        self.text = text
+        self.createdAt = createdAt
+    }
+}
+
 public struct ChatSummary: Codable, Sendable, Identifiable, Hashable {
     public var id: UUID
     public var title: String

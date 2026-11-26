@@ -47,6 +47,8 @@ struct SettingsView: View {
                 Text("Shows the model's reasoning and tool steps above each reply.")
             }
 
+            MemorySection()
+
             ForEach(catalog.providers) { provider in
                 Section(provider.name) {
                     if !provider.isReachable {

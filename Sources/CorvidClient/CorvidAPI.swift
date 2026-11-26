@@ -81,6 +81,18 @@ public final class CorvidAPI: Sendable {
         return try await decode(send(req))
     }
 
+    public func memories() async throws -> [MemoryFact] {
+        try await get("api/memory")
+    }
+
+    public func deleteMemory(_ id: UUID) async throws {
+        _ = try await send(request("DELETE", "api/memory/\(id.uuidString)"))
+    }
+
+    public func deleteAllMemories() async throws {
+        _ = try await send(request("DELETE", "api/memory"))
+    }
+
     public func deleteChat(_ id: UUID) async throws {
         _ = try await send(request("DELETE", "api/chats/\(id.uuidString)"))
     }

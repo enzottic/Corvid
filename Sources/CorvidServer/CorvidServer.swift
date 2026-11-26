@@ -7,10 +7,13 @@ struct CorvidServer {
     static func main() async throws {
         let config = ServerConfig.fromEnvironment()
         let store = ChatStore(directory: config.dataDirectory)
-        let tools: [AgentTool] = [CurrentTimeTool(), FetchURLTool()]
-        let runs = RunManager(store: store, config: config, tools: tools)
+        let memory = MemoryStore(directory: config.dataDirectory)
+        let tools: [AgentTool] = [
+            CurrentTimeTool(), WebSearchTool(), FetchURLTool(), RememberTool(memory: memory), ForgetTool(memory: memory),
+        ]
+        let runs = RunManager(store: store, config: config, tools: tools, memory: memory)
 
-        let router = buildRouter(Services(config: config, store: store, runs: runs))
+        let router = buildRouter(Services(config: config, store: store, runs: runs, memory: memory))
         let app = Application(
             router: router,
             configuration: .init(address: .hostname(config.host, port: config.port), serverName: "Corvid")

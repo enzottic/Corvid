@@ -18,6 +18,7 @@ struct Services: Sendable {
     let config: ServerConfig
     let store: ChatStore
     let runs: RunManager
+    let memory: MemoryStore
 }
 
 func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
@@ -25,6 +26,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     let store = services.store
     let runs = services.runs
     let config = services.config
+    let memory = services.memory
 
     router.get("health") { _, _ in "ok" }
 
@@ -40,6 +42,20 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
             defaultModel: config.defaultModel,
             providers: providers
         ))
+    }
+
+    api.get("memory") { _, _ in
+        try jsonResponse(await memory.all())
+    }
+
+    api.delete("memory") { _, _ in
+        await memory.forgetAll()
+        return Response(status: .noContent)
+    }
+
+    api.delete("memory/:id") { _, context in
+        guard await memory.forget(id: try uuidParameter(context)) else { throw HTTPError(.notFound) }
+        return Response(status: .noContent)
     }
 
     api.get("chats") { _, _ in

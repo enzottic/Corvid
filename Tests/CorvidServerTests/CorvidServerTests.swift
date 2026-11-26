@@ -125,3 +125,56 @@ final class ReasoningTests: XCTestCase {
         XCTAssertNil(chat?.reasoningByMessageIndex)
     }
 }
+
+final class WebSearchParsingTests: XCTestCase {
+    func testParsesResultsSkipsAdsAndDecodesRedirects() {
+        let html = """
+        <a rel="nofollow" class="result__a" href="https://duckduckgo.com/y.js?ad=1">Ad</a>
+        <a rel="nofollow" class="result__a" href="https://www.swift.org/">Swift &amp; <b>You</b></a>
+        <a class="result__snippet" href="https://www.swift.org/"><b>Swift</b> is a language.</a>
+        <a rel="nofollow" class="result__a" href="https://www.swift.org/">Duplicate</a>
+        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa&amp;rut=x">Example</a>
+        """
+        let results = WebSearchTool.results(fromHTML: html)
+        XCTAssertEqual(results, [
+            SearchResult(title: "Swift & You", url: "https://www.swift.org/", snippet: "Swift is a language."),
+            SearchResult(title: "Example", url: "https://example.com/a", snippet: ""),
+        ])
+    }
+}
+
+final class MemoryStoreTests: XCTestCase {
+    func testRemembersPersistsDedupesAndForgets() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let memory = MemoryStore(directory: directory)
+        await memory.remember("Is a Steelers fan")
+        await memory.remember("is a steelers fan")
+        await memory.remember("Has a crow named Bandit")
+
+        let reloaded = MemoryStore(directory: directory)
+        let facts = await reloaded.all()
+        XCTAssertEqual(facts.map(\.text), ["Is a Steelers fan", "Has a crow named Bandit"])
+
+        let removed = await reloaded.forget(matching: "crow")
+        XCTAssertEqual(removed.map(\.text), ["Has a crow named Bandit"])
+        let removedByID = await reloaded.forget(id: facts[0].id)
+        XCTAssertTrue(removedByID)
+        let remaining = await reloaded.all()
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    func testForgetAllClearsSavedFacts() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let memory = MemoryStore(directory: directory)
+        await memory.remember("Likes tea")
+        await memory.forgetAll()
+        let remaining = await MemoryStore(directory: directory).all()
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    func testPromptListsKnownFacts() {
+        let prompt = RunManager.systemPrompt(memories: [MemoryFact(id: UUID(), text: "Has a crow", createdAt: Date())])
+        XCTAssertTrue(prompt.contains("- Has a crow"))
+        XCTAssertFalse(RunManager.systemPrompt(memories: []).contains("What you know about the user"))
+    }
+}
