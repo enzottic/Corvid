@@ -5,6 +5,7 @@ struct ChatView: View {
     let model: ChatViewModel
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
+    @AppStorage(PreferenceKey.showsThinking) private var showsThinking = true
 
     var body: some View {
         ScrollView {
@@ -14,12 +15,14 @@ struct ChatView: View {
                     switch segment {
                     case .message(let item):
                         MessageRow(item: item)
-                    case .activity(let steps):
+                    case .activity(let steps) where showsThinking:
                         ActivityGroupRow(
                             steps: steps,
                             runningStepID: model.runningToolID,
                             isActive: model.isRunning && !model.isTyping && segment.id == segments.last?.id
                         )
+                    case .activity:
+                        EmptyView()
                     }
                 }
                 if model.isRunning {

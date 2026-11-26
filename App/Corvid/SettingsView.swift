@@ -1,6 +1,10 @@
 import CorvidClient
 import SwiftUI
 
+enum PreferenceKey {
+    static let showsThinking = "showsThinking"
+}
+
 struct SettingsView: View {
     @Environment(ServerConnection.self) private var connection
     @Environment(ModelCatalog.self) private var catalog
@@ -9,6 +13,7 @@ struct SettingsView: View {
     @State private var token = ""
     @State private var status: String?
     @State private var testing = false
+    @AppStorage(PreferenceKey.showsThinking) private var showsThinking = true
 
     var body: some View {
         Form {
@@ -32,6 +37,14 @@ struct SettingsView: View {
                 if let status {
                     Text(status).font(.callout).foregroundStyle(.secondary)
                 }
+            }
+
+            Section {
+                Toggle("Show thinking", isOn: $showsThinking)
+            } header: {
+                Text("Chat")
+            } footer: {
+                Text("Shows the model's reasoning and tool steps above each reply.")
             }
 
             ForEach(catalog.providers) { provider in
