@@ -133,14 +133,10 @@ private struct PersonaSidebar: View {
         let pinned = visiblePersonas.filter(\.isPinned)
         let others = visiblePersonas.filter { !$0.isPinned }
         List(selection: $selection) {
-            if pinned.isEmpty {
-                rows(others)
-            } else {
-                Section("Pinned") { rows(pinned) }
-                if !others.isEmpty {
-                    Section("Personas") { rows(others) }
-                }
+            if !pinned.isEmpty {
+                pinnedGrid(pinned)
             }
+            rows(others)
         }
         .navigationTitle("Personas")
         .searchable(text: $searchText, placement: .sidebar)
@@ -178,19 +174,47 @@ private struct PersonaSidebar: View {
         Binding { confirming != nil } set: { if !$0 { confirming = nil } }
     }
 
+    /// Pinned personas as big avatar tiles at the top, like pinned conversations in Messages.
+    private func pinnedGrid(_ personas: [Persona]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 8)], spacing: 14) {
+            ForEach(personas) { persona in
+                // A List cell honors only one context menu, so each tile is a Menu instead:
+                // tap opens the chat, long-press (or right-click) shows that persona's actions.
+                Menu {
+                    menu(for: persona)
+                } label: {
+                    PinnedTile(persona: persona, isSelected: selection == persona.id)
+                } primaryAction: {
+                    selection = persona.id
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+            }
+        }
+        .padding(.vertical, 6)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 8, trailing: 8))
+        .selectionDisabled()
+    }
+
+    @ViewBuilder
+    private func menu(for persona: Persona) -> some View {
+        Button("Edit", systemImage: "slider.horizontal.3") { edit(persona) }
+        pinButton(persona)
+        Divider()
+        Button("Clear Conversation", systemImage: "eraser") {
+            confirming = PendingConfirmation(action: .clear, persona: persona)
+        }
+        deleteButton(persona)
+    }
+
     private func rows(_ personas: [Persona]) -> some View {
         ForEach(personas) { persona in
             PersonaRow(persona: persona)
                 .tag(persona.id)
-                .contextMenu {
-                    Button("Edit", systemImage: "slider.horizontal.3") { edit(persona) }
-                    pinButton(persona)
-                    Divider()
-                    Button("Clear Conversation", systemImage: "eraser") {
-                        confirming = PendingConfirmation(action: .clear, persona: persona)
-                    }
-                    deleteButton(persona)
-                }
+                .contextMenu { menu(for: persona) }
                 .swipeActions(edge: .leading) { pinButton(persona).tint(.orange) }
                 .swipeActions(edge: .trailing) {
                     deleteButton(persona)
@@ -234,6 +258,33 @@ private struct PersonaSidebar: View {
                 }
             }
         }
+    }
+}
+
+private struct PinnedTile: View {
+    let persona: Persona
+    let isSelected: Bool
+
+    var body: some View {
+        VStack(spacing: 6) {
+            PersonaAvatar(style: persona.avatar, size: 64)
+                .padding(3)
+                .overlay {
+                    if isSelected {
+                        Circle().strokeBorder(.tint, lineWidth: 2.5)
+                    }
+                }
+            Text(persona.name)
+                .font(.caption)
+                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(persona.name), pinned")
+        .accessibilityAddTraits(.isButton)
     }
 }
 
