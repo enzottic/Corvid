@@ -30,7 +30,11 @@ struct RootView: View {
             }
         } detail: {
             if let id = selectedChatID {
-                ChatView(model: sessions.session(for: id, onSummaryChange: chatList.moveToTop))
+                ChatView(model: sessions.session(
+                    for: id,
+                    initialSummary: chatList.chats.first { $0.id == id },
+                    onSummaryChange: chatList.moveToTop
+                ))
                     .id(id)
             } else {
                 ContentUnavailableView("Select or start a chat", systemImage: "sparkles")

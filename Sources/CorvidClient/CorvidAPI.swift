@@ -22,9 +22,22 @@ public enum CorvidAPIError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .badStatus(401, _): return "The server rejected the token."
-        case .badStatus(let code, let body): return body.isEmpty ? "Server error (\(code))." : "Server error (\(code)): \(body)"
+        case .badStatus(let code, let body):
+            if let message = Self.serverMessage(in: body) { return message }
+            return body.isEmpty ? "Server error (\(code))." : "Server error (\(code)): \(body)"
         case .runGone: return "The run is no longer available on the server."
         }
+    }
+
+    /// Pulls `error.message` out of a Hummingbird `{"error":{"message":…}}` body.
+    private static func serverMessage(in body: String) -> String? {
+        struct Envelope: Decodable {
+            struct Inner: Decodable { let message: String? }
+            let error: Inner
+        }
+        guard let message = try? JSONDecoder().decode(Envelope.self, from: Data(body.utf8)).error.message,
+              !message.isEmpty else { return nil }
+        return message
     }
 }
 

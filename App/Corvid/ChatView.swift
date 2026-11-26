@@ -18,13 +18,13 @@ struct ChatView: View {
                         ActivityGroupRow(
                             steps: steps,
                             runningStepID: model.runningToolID,
-                            isActive: model.isRunning && segment.id == segments.last?.id
+                            isActive: model.isRunning && !model.isTyping && segment.id == segments.last?.id
                         )
                     }
                 }
-                if model.isRunning, model.liveItems.isEmpty {
-                    ActivityDots()
-                        .accessibilityLabel("Thinking")
+                if model.isRunning {
+                    TypingIndicator()
+                        .bubble(foreground: AnyShapeStyle(.secondary), background: AnyShapeStyle(.fill.tertiary))
                 }
                 if let error = model.errorMessage {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -74,18 +74,18 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
                 TextField("Message", text: $draft, axis: .vertical)
                     .lineLimit(1...6)
                     .textFieldStyle(.plain)
                     .focused($composerFocused)
                     .onSubmit(send)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 44)
+                    .background(.background.secondary, in: .rect(cornerRadius: 22))
                 sendOrStopButton
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 8)
-            .padding(.vertical, 8)
-            .background(.background.secondary, in: .rect(cornerRadius: 20))
 
             ModelMenu(
                 currentProviderID: model.providerID,
@@ -97,7 +97,6 @@ struct ChatView: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
-        .background(.bar)
     }
 
     @ViewBuilder
@@ -112,7 +111,9 @@ struct ChatView: View {
             }
         }
         .labelStyle(.iconOnly)
-        .font(.title2)
+        .font(.system(size: 38))
+        .frame(width: 44, height: 44)
+        .contentShape(.circle)
         .buttonStyle(.plain)
         .foregroundStyle(.tint)
     }

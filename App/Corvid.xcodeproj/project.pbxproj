@@ -8,7 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		A1000000000000000000B001 /* CorvidClient in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000D001 /* CorvidClient */; };
-		A1000000000000000000B002 /* Matrix in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000D002 /* Matrix */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,7 +29,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1000000000000000000B001 /* CorvidClient in Frameworks */,
-				A1000000000000000000B002 /* Matrix in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -75,7 +73,6 @@
 			name = Corvid;
 			packageProductDependencies = (
 				A1000000000000000000D001 /* CorvidClient */,
-				A1000000000000000000D002 /* Matrix */,
 			);
 			productName = Corvid;
 			productReference = A1000000000000000000F001 /* Corvid.app */;
@@ -107,7 +104,6 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				A10000000000000000007001 /* XCLocalSwiftPackageReference ".." */,
-				A10000000000000000007002 /* XCRemoteSwiftPackageReference "matrix-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000003002 /* Products */;
@@ -275,26 +271,10 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		A10000000000000000007002 /* XCRemoteSwiftPackageReference "matrix-swift" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/mana-am/matrix-swift";
-			requirement = {
-				kind = upToNextMinorVersion;
-				minimumVersion = 0.2.2;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
 /* Begin XCSwiftPackageProductDependency section */
 		A1000000000000000000D001 /* CorvidClient */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CorvidClient;
-		};
-		A1000000000000000000D002 /* Matrix */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = A10000000000000000007002 /* XCRemoteSwiftPackageReference "matrix-swift" */;
-			productName = Matrix;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -16,6 +16,7 @@ final class ChatViewModel {
     private(set) var modelName = ""
     private(set) var isRunning = false
     private(set) var runningToolID: String?
+    private(set) var isTyping = false
     var errorMessage: String?
 
     var allItems: [DisplayItem] { savedItems + liveItems }
@@ -26,17 +27,38 @@ final class ChatViewModel {
     private var pendingReasoning = ""
     private var flushTask: Task<Void, Never>?
     private var liveCounter = 0
+    private var loadTask: Task<Void, Never>?
+    private var modelChangeTask: Task<Void, Never>?
 
-    init(chatID: UUID, api: CorvidAPI, onSummaryChange: @escaping (ChatSummary) -> Void) {
+    init(
+        chatID: UUID,
+        initialSummary: ChatSummary? = nil,
+        api: CorvidAPI,
+        onSummaryChange: @escaping (ChatSummary) -> Void
+    ) {
         self.chatID = chatID
         self.api = api
         self.onSummaryChange = onSummaryChange
+        if let initialSummary { apply(initialSummary) }
     }
 
+    /// Loads the chat. The fetch runs in its own task so a view `.task` being
+    /// cancelled (e.g. during a navigation push) doesn't abort it.
     func load() async {
-        guard streamTask == nil else { return }
+        if let loadTask { return await loadTask.value }
+        let task = Task { await performLoad() }
+        loadTask = task
+        await task.value
+        loadTask = nil
+    }
+
+    private func performLoad() async {
+        guard streamTask == nil, !isRunning else { return }
         do {
             let detail = try await api.chat(chatID)
+            // A send may have started while we were fetching; don't clobber it.
+            guard streamTask == nil, !isRunning else { return }
+            errorMessage = nil
             apply(detail.summary)
             if let activeRun = detail.activeRunID {
                 let lastUser = detail.items.lastIndex { $0.kind == .user } ?? (detail.items.count - 1)
@@ -46,9 +68,9 @@ final class ChatViewModel {
             } else {
                 savedItems = detail.items
             }
-        } catch {
+        } catch where !error.isCancellation {
             errorMessage = error.localizedDescription
-        }
+        } catch {}
     }
 
     func send(_ text: String) {
@@ -57,7 +79,10 @@ final class ChatViewModel {
         errorMessage = nil
         savedItems.append(DisplayItem(id: nextLiveID(), kind: .user, text: text))
         isRunning = true
+        let pendingModelChange = modelChangeTask
         Task {
+            // Let an in-flight model switch land first so the server doesn't see it mid-run.
+            await pendingModelChange?.value
             do {
                 let runID = try await api.sendMessage(text, to: chatID)
                 follow(runID: runID)
@@ -70,10 +95,19 @@ final class ChatViewModel {
 
     func switchModel(providerID: String, model: String) {
         guard !isRunning, providerID != self.providerID || model != modelName else { return }
-        Task {
+        let previous = (providerID: self.providerID, model: modelName)
+        let previousTask = modelChangeTask
+        // Optimistic, so the picker reflects the choice immediately.
+        self.providerID = providerID
+        modelName = model
+        errorMessage = nil
+        modelChangeTask = Task {
+            await previousTask?.value
             do {
                 apply(try await api.changeModel(of: chatID, providerID: providerID, model: model))
             } catch {
+                self.providerID = previous.providerID
+                modelName = previous.model
                 errorMessage = error.localizedDescription
             }
         }
@@ -92,9 +126,9 @@ final class ChatViewModel {
                 for try await sequenced in api.events(runID: runID) {
                     handle(sequenced.event)
                 }
-            } catch {
+            } catch where !error.isCancellation {
                 errorMessage = error.localizedDescription
-            }
+            } catch {}
             await finishRun()
         }
     }
@@ -103,12 +137,13 @@ final class ChatViewModel {
         switch event {
         case .textDelta(let text):
             pendingText += text
-            scheduleFlush()
+            isTyping = !pendingText.allSatisfy(\.isWhitespace)
         case .reasoningDelta(let text):
             pendingReasoning += text
             scheduleFlush()
         case .toolStarted(let name, let summary):
             flush()
+            deliverReply()
             let id = nextLiveID()
             runningToolID = id
             liveItems.append(DisplayItem(id: id, kind: .tool, text: summary, toolName: name))
@@ -120,9 +155,11 @@ final class ChatViewModel {
             runningToolID = nil
         case .error(let message):
             flush()
+            deliverReply()
             errorMessage = message
         case .done:
             flush()
+            deliverReply()
         }
     }
 
@@ -138,9 +175,13 @@ final class ChatViewModel {
         flushTask?.cancel()
         flushTask = nil
         appendLive(pendingReasoning, as: .reasoning)
-        appendLive(pendingText, as: .assistant)
         pendingReasoning = ""
+    }
+
+    private func deliverReply() {
+        appendLive(pendingText, as: .assistant)
         pendingText = ""
+        isTyping = false
     }
 
     private func appendLive(_ chunk: String, as kind: DisplayItem.Kind) {
@@ -155,6 +196,7 @@ final class ChatViewModel {
 
     private func finishRun() async {
         flush()
+        deliverReply()
         if let detail = try? await api.chat(chatID) {
             savedItems = detail.items
             liveItems = []
@@ -186,3 +228,11 @@ final class ChatViewModel {
     }
 }
 
+
+extension Error {
+    var isCancellation: Bool {
+        if self is CancellationError { return true }
+        if let urlError = self as? URLError, urlError.code == .cancelled { return true }
+        return false
+    }
+}

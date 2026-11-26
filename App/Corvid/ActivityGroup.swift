@@ -71,7 +71,7 @@ struct ActivityGroupRow: View {
     @ViewBuilder
     private var statusIcon: some View {
         if isActive {
-            ActivityDots(size: 14)
+            ProgressView().controlSize(.mini)
         } else if failedCount > 0 {
             Image(systemName: "exclamationmark.circle")
         } else {
@@ -110,7 +110,7 @@ struct ToolStepRow: View {
         HStack(spacing: 6) {
             Group {
                 if isRunning {
-                    ActivityDots(size: 14)
+                    ProgressView().controlSize(.mini)
                 } else if step.isError {
                     Image(systemName: "xmark.circle")
                 } else {

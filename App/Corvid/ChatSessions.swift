@@ -12,9 +12,18 @@ final class ChatSessions {
         self.connection = connection
     }
 
-    func session(for chatID: UUID, onSummaryChange: @escaping (ChatSummary) -> Void) -> ChatViewModel {
+    func session(
+        for chatID: UUID,
+        initialSummary: ChatSummary? = nil,
+        onSummaryChange: @escaping (ChatSummary) -> Void
+    ) -> ChatViewModel {
         if let existing = sessionsByChatID[chatID] { return existing }
-        let session = ChatViewModel(chatID: chatID, api: connection.api, onSummaryChange: onSummaryChange)
+        let session = ChatViewModel(
+            chatID: chatID,
+            initialSummary: initialSummary,
+            api: connection.api,
+            onSummaryChange: onSummaryChange
+        )
         sessionsByChatID[chatID] = session
         return session
     }
