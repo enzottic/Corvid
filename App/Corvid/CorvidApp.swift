@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct AgentHarnessApp: App {
+struct CorvidApp: App {
     @State private var connection: ServerConnection
     @State private var chatList: ChatListModel
     @State private var catalog: ModelCatalog

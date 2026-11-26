@@ -64,7 +64,7 @@ struct FetchURLTool: AgentTool {
         }
 
         var request = URLRequest(url: url, timeoutInterval: 20)
-        request.setValue("AgentHarness/0.1", forHTTPHeaderField: "User-Agent")
+        request.setValue("Corvid/0.1", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw FetchURLError.httpStatus(http.statusCode)

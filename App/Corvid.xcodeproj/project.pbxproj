@@ -7,19 +7,19 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A1000000000000000000B001 /* HarnessClient in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000D001 /* HarnessClient */; };
+		A1000000000000000000B001 /* CorvidClient in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000D001 /* CorvidClient */; };
 		A1000000000000000000B002 /* Matrix in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000D002 /* Matrix */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		A1000000000000000000F001 /* AgentHarness.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AgentHarness.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1000000000000000000F001 /* Corvid.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Corvid.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000F002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		A10000000000000000001001 /* AgentHarness */ = {
+		A10000000000000000001001 /* Corvid */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = AgentHarness;
+			path = Corvid;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -29,7 +29,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A1000000000000000000B001 /* HarnessClient in Frameworks */,
+				A1000000000000000000B001 /* CorvidClient in Frameworks */,
 				A1000000000000000000B002 /* Matrix in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -40,7 +40,7 @@
 		A10000000000000000003001 = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000001001 /* AgentHarness */,
+				A10000000000000000001001 /* Corvid */,
 				A1000000000000000000F002 /* Info.plist */,
 				A10000000000000000003002 /* Products */,
 			);
@@ -49,7 +49,7 @@
 		A10000000000000000003002 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				A1000000000000000000F001 /* AgentHarness.app */,
+				A1000000000000000000F001 /* Corvid.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -57,9 +57,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		A10000000000000000004001 /* AgentHarness */ = {
+		A10000000000000000004001 /* Corvid */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = A10000000000000000006002 /* Build configuration list for PBXNativeTarget "AgentHarness" */;
+			buildConfigurationList = A10000000000000000006002 /* Build configuration list for PBXNativeTarget "Corvid" */;
 			buildPhases = (
 				A10000000000000000002001 /* Sources */,
 				A10000000000000000002002 /* Frameworks */,
@@ -70,15 +70,15 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				A10000000000000000001001 /* AgentHarness */,
+				A10000000000000000001001 /* Corvid */,
 			);
-			name = AgentHarness;
+			name = Corvid;
 			packageProductDependencies = (
-				A1000000000000000000D001 /* HarnessClient */,
+				A1000000000000000000D001 /* CorvidClient */,
 				A1000000000000000000D002 /* Matrix */,
 			);
-			productName = AgentHarness;
-			productReference = A1000000000000000000F001 /* AgentHarness.app */;
+			productName = Corvid;
+			productReference = A1000000000000000000F001 /* Corvid.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -96,7 +96,7 @@
 					};
 				};
 			};
-			buildConfigurationList = A10000000000000000006001 /* Build configuration list for PBXProject "AgentHarness" */;
+			buildConfigurationList = A10000000000000000006001 /* Build configuration list for PBXProject "Corvid" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -114,7 +114,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				A10000000000000000004001 /* AgentHarness */,
+				A10000000000000000004001 /* Corvid */,
 			);
 		};
 /* End PBXProject section */
@@ -195,7 +195,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = AgentHarness;
+				INFOPLIST_KEY_CFBundleDisplayName = Corvid;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -203,7 +203,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = me.enzottic.harness;
+				PRODUCT_BUNDLE_IDENTIFIER = me.enzottic.corvid;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
@@ -226,7 +226,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = AgentHarness;
+				INFOPLIST_KEY_CFBundleDisplayName = Corvid;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -234,7 +234,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = me.enzottic.harness;
+				PRODUCT_BUNDLE_IDENTIFIER = me.enzottic.corvid;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
@@ -248,7 +248,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		A10000000000000000006001 /* Build configuration list for PBXProject "AgentHarness" */ = {
+		A10000000000000000006001 /* Build configuration list for PBXProject "Corvid" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A1000000000000000000C001 /* Debug */,
@@ -257,7 +257,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		A10000000000000000006002 /* Build configuration list for PBXNativeTarget "AgentHarness" */ = {
+		A10000000000000000006002 /* Build configuration list for PBXNativeTarget "Corvid" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A1000000000000000000C003 /* Debug */,
@@ -287,9 +287,9 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		A1000000000000000000D001 /* HarnessClient */ = {
+		A1000000000000000000D001 /* CorvidClient */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = HarnessClient;
+			productName = CorvidClient;
 		};
 		A1000000000000000000D002 /* Matrix */ = {
 			isa = XCSwiftPackageProductDependency;

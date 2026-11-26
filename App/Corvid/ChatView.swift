@@ -1,4 +1,4 @@
-import HarnessClient
+import CorvidClient
 import SwiftUI
 
 struct ChatView: View {

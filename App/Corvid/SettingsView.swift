@@ -1,4 +1,4 @@
-import HarnessClient
+import CorvidClient
 import SwiftUI
 
 struct SettingsView: View {
@@ -68,18 +68,18 @@ struct SettingsView: View {
         }
     }
 
-    private var parsedSettings: HarnessConnection? {
+    private var parsedSettings: CorvidConnection? {
         guard let url = URL(string: urlText.trimmingCharacters(in: .whitespaces)),
               let scheme = url.scheme, ["http", "https"].contains(scheme), url.host != nil
         else { return nil }
-        return HarnessConnection(baseURL: url, token: token.isEmpty ? nil : token)
+        return CorvidConnection(baseURL: url, token: token.isEmpty ? nil : token)
     }
 
     private func test() async {
         guard let connection = parsedSettings else { return }
         testing = true
         defer { testing = false }
-        let api = HarnessAPI(connection: connection)
+        let api = CorvidAPI(connection: connection)
         do {
             let list = try await api.models()
             let count = list.providers.reduce(0) { $0 + $1.models.count }

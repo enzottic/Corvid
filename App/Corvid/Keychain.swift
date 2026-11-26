@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum Keychain {
-    private static let service = "AgentHarness"
+    private static let service = "Corvid"
 
     static func read(_ account: String) -> String? {
         let query: [String: Any] = [

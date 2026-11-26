@@ -2,30 +2,30 @@
 import PackageDescription
 
 let package = Package(
-    name: "AgentHarness",
+    name: "Corvid",
     platforms: [
         .macOS(.v14),
         .iOS(.v17),
     ],
     products: [
-        .library(name: "HarnessShared", targets: ["HarnessShared"]),
-        .library(name: "HarnessClient", targets: ["HarnessClient"]),
-        .executable(name: "harness-server", targets: ["HarnessServer"]),
+        .library(name: "CorvidShared", targets: ["CorvidShared"]),
+        .library(name: "CorvidClient", targets: ["CorvidClient"]),
+        .executable(name: "corvid-server", targets: ["CorvidServer"]),
     ],
     dependencies: [
         .package(path: "Vendor/SwiftAgentCore"),
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.0.0"),
     ],
     targets: [
-        .target(name: "HarnessShared"),
+        .target(name: "CorvidShared"),
         .target(
-            name: "HarnessClient",
-            dependencies: ["HarnessShared"]
+            name: "CorvidClient",
+            dependencies: ["CorvidShared"]
         ),
         .executableTarget(
-            name: "HarnessServer",
+            name: "CorvidServer",
             dependencies: [
-                "HarnessShared",
+                "CorvidShared",
                 .product(name: "SwiftAgentCore", package: "SwiftAgentCore"),
                 .product(name: "Hummingbird", package: "hummingbird"),
             ],
@@ -33,8 +33,8 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
-            name: "HarnessServerTests",
-            dependencies: ["HarnessServer", "HarnessShared"],
+            name: "CorvidServerTests",
+            dependencies: ["CorvidServer", "CorvidShared"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

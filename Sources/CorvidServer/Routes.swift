@@ -1,5 +1,5 @@
 import Foundation
-import HarnessShared
+import CorvidShared
 import Hummingbird
 import SwiftAgentCore
 
@@ -119,7 +119,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         guard let run = await runs.run(id) else { throw HTTPError(.notFound) }
         let after = request.uri.queryParameters.get("after", as: Int.self) ?? 0
         let events = await run.subscribe(after: after)
-        let encoder = JSONEncoder.harness
+        let encoder = JSONEncoder.corvid
         let body = events.map { event -> ByteBuffer in
             let json = (try? encoder.encode(event)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             return ByteBuffer(string: "id: \(event.seq)\ndata: \(json)\n\n")
@@ -151,7 +151,7 @@ private func uuidParameter(_ context: BasicRequestContext) throws -> UUID {
 }
 
 private func jsonResponse<T: Encodable>(_ value: T, status: HTTPResponse.Status = .ok) throws -> Response {
-    let data = try JSONEncoder.harness.encode(value)
+    let data = try JSONEncoder.corvid.encode(value)
     return Response(
         status: status,
         headers: [.contentType: "application/json"],

@@ -1,5 +1,5 @@
 import Foundation
-import HarnessShared
+import CorvidShared
 import SwiftAgentCore
 
 struct StoredChat: Codable, Sendable {
@@ -15,7 +15,7 @@ actor ChatStore {
     init(directory: URL) {
         self.directory = directory.appendingPathComponent("chats", isDirectory: true)
         try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
-        let decoder = JSONDecoder.harness
+        let decoder = JSONDecoder.corvid
         let files = (try? FileManager.default.contentsOfDirectory(at: self.directory, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.pathExtension == "json" {
             if let data = try? Data(contentsOf: file),
@@ -73,7 +73,7 @@ actor ChatStore {
     }
 
     private func persist(_ id: UUID) {
-        guard let chat = chats[id], let data = try? JSONEncoder.harness.encode(chat) else { return }
+        guard let chat = chats[id], let data = try? JSONEncoder.corvid.encode(chat) else { return }
         try? data.write(to: fileURL(id), options: .atomic)
     }
 

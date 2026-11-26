@@ -1,12 +1,12 @@
 import Foundation
-import HarnessClient
+import CorvidClient
 import Observation
 
 @Observable
 @MainActor
 final class ChatViewModel {
     let chatID: UUID
-    private let api: HarnessAPI
+    private let api: CorvidAPI
     private let onSummaryChange: (ChatSummary) -> Void
 
     private(set) var savedItems: [DisplayItem] = []
@@ -27,7 +27,7 @@ final class ChatViewModel {
     private var flushTask: Task<Void, Never>?
     private var liveCounter = 0
 
-    init(chatID: UUID, api: HarnessAPI, onSummaryChange: @escaping (ChatSummary) -> Void) {
+    init(chatID: UUID, api: CorvidAPI, onSummaryChange: @escaping (ChatSummary) -> Void) {
         self.chatID = chatID
         self.api = api
         self.onSummaryChange = onSummaryChange

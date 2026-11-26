@@ -27,26 +27,26 @@ struct ServerConfig: Sendable {
             ProviderEndpoint(
                 id: "omlx",
                 name: "oMLX",
-                baseURL: URL(string: env["HARNESS_OMLX_URL"] ?? "http://127.0.0.1:8000/v1")!,
+                baseURL: URL(string: env["CORVID_OMLX_URL"] ?? "http://127.0.0.1:8000/v1")!,
                 apiKey: env["OMLX_API_KEY"].nonEmpty
             ),
             ProviderEndpoint(
                 id: "ollama",
                 name: "Ollama",
-                baseURL: URL(string: env["HARNESS_OLLAMA_URL"] ?? "http://127.0.0.1:11434/v1")!,
+                baseURL: URL(string: env["CORVID_OLLAMA_URL"] ?? "http://127.0.0.1:11434/v1")!,
                 apiKey: nil
             ),
         ]
         return ServerConfig(
-            host: env["HARNESS_HOST"] ?? "127.0.0.1",
-            port: env["HARNESS_PORT"].flatMap(Int.init) ?? 8080,
-            token: env["HARNESS_TOKEN"].nonEmpty,
+            host: env["CORVID_HOST"] ?? "127.0.0.1",
+            port: env["CORVID_PORT"].flatMap(Int.init) ?? 8080,
+            token: env["CORVID_TOKEN"].nonEmpty,
             providers: providers,
-            defaultProviderID: env["HARNESS_PROVIDER"] ?? "omlx",
-            defaultModel: env["HARNESS_MODEL"].nonEmpty,
-            useToolFallback: env["HARNESS_TOOL_FALLBACK"] == "1",
-            dataDirectory: env["HARNESS_DATA_DIR"].map { URL(fileURLWithPath: $0) }
-                ?? support.appendingPathComponent("AgentHarness", isDirectory: true)
+            defaultProviderID: env["CORVID_PROVIDER"] ?? "omlx",
+            defaultModel: env["CORVID_MODEL"].nonEmpty,
+            useToolFallback: env["CORVID_TOOL_FALLBACK"] == "1",
+            dataDirectory: env["CORVID_DATA_DIR"].map { URL(fileURLWithPath: $0) }
+                ?? support.appendingPathComponent("Corvid", isDirectory: true)
         )
     }
 }

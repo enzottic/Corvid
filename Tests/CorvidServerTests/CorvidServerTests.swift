@@ -1,7 +1,7 @@
-import HarnessShared
+import CorvidShared
 import SwiftAgentCore
 import XCTest
-@testable import HarnessServer
+@testable import CorvidServer
 
 final class DisplayMappingTests: XCTestCase {
     func testToolCallsBecomeToolRowsAndErrorsReplaceTheirText() {

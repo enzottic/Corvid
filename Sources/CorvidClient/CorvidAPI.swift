@@ -1,9 +1,9 @@
 import Foundation
-import HarnessShared
+import CorvidShared
 
-@_exported import HarnessShared
+@_exported import CorvidShared
 
-public struct HarnessConnection: Codable, Sendable, Equatable {
+public struct CorvidConnection: Codable, Sendable, Equatable {
     public var baseURL: URL
     public var token: String?
 
@@ -12,10 +12,10 @@ public struct HarnessConnection: Codable, Sendable, Equatable {
         self.token = token
     }
 
-    public static let localDefault = HarnessConnection(baseURL: URL(string: "http://127.0.0.1:8080")!)
+    public static let localDefault = CorvidConnection(baseURL: URL(string: "http://127.0.0.1:8080")!)
 }
 
-public enum HarnessAPIError: LocalizedError, Sendable {
+public enum CorvidAPIError: LocalizedError, Sendable {
     case badStatus(Int, String)
     case runGone
 
@@ -28,11 +28,11 @@ public enum HarnessAPIError: LocalizedError, Sendable {
     }
 }
 
-public final class HarnessAPI: Sendable {
-    public let connection: HarnessConnection
+public final class CorvidAPI: Sendable {
+    public let connection: CorvidConnection
     private let session: URLSession
 
-    public init(connection: HarnessConnection) {
+    public init(connection: CorvidConnection) {
         self.connection = connection
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 600
@@ -54,7 +54,7 @@ public final class HarnessAPI: Sendable {
 
     public func createChat(providerID: String? = nil, model: String? = nil) async throws -> ChatSummary {
         var req = request("POST", "api/chats")
-        req.httpBody = try JSONEncoder.harness.encode(CreateChatRequest(providerID: providerID, model: model))
+        req.httpBody = try JSONEncoder.corvid.encode(CreateChatRequest(providerID: providerID, model: model))
         return try await decode(send(req))
     }
 
@@ -64,7 +64,7 @@ public final class HarnessAPI: Sendable {
 
     public func changeModel(of chatID: UUID, providerID: String, model: String) async throws -> ChatSummary {
         var req = request("PUT", "api/chats/\(chatID.uuidString)/model")
-        req.httpBody = try JSONEncoder.harness.encode(ChangeModelRequest(providerID: providerID, model: model))
+        req.httpBody = try JSONEncoder.corvid.encode(ChangeModelRequest(providerID: providerID, model: model))
         return try await decode(send(req))
     }
 
@@ -74,7 +74,7 @@ public final class HarnessAPI: Sendable {
 
     public func sendMessage(_ text: String, to chatID: UUID) async throws -> UUID {
         var req = request("POST", "api/chats/\(chatID.uuidString)/messages")
-        req.httpBody = try JSONEncoder.harness.encode(SendMessageRequest(text: text))
+        req.httpBody = try JSONEncoder.corvid.encode(SendMessageRequest(text: text))
         let response: StartRunResponse = try await decode(send(req))
         return response.runID
     }
@@ -94,13 +94,13 @@ public final class HarnessAPI: Sendable {
                         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                         let (bytes, response) = try await session.bytes(for: req)
                         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                        if status == 404 { throw HarnessAPIError.runGone }
-                        guard (200..<300).contains(status) else { throw HarnessAPIError.badStatus(status, "") }
+                        if status == 404 { throw CorvidAPIError.runGone }
+                        guard (200..<300).contains(status) else { throw CorvidAPIError.badStatus(status, "") }
 
                         for try await line in bytes.lines {
                             guard line.hasPrefix("data:") else { continue }
                             let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                            let event = try JSONDecoder.harness.decode(SequencedEvent.self, from: Data(payload.utf8))
+                            let event = try JSONDecoder.corvid.decode(SequencedEvent.self, from: Data(payload.utf8))
                             guard event.seq > lastSeq else { continue }
                             lastSeq = event.seq
                             failures = 0
@@ -110,7 +110,7 @@ public final class HarnessAPI: Sendable {
                                 return
                             }
                         }
-                    } catch let error as HarnessAPIError {
+                    } catch let error as CorvidAPIError {
                         continuation.finish(throwing: error)
                         return
                     } catch {
@@ -149,12 +149,12 @@ public final class HarnessAPI: Sendable {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw HarnessAPIError.badStatus(status, String(decoding: data, as: UTF8.self))
+            throw CorvidAPIError.badStatus(status, String(decoding: data, as: UTF8.self))
         }
         return data
     }
 
     private func decode<T: Decodable>(_ data: Data) throws -> T {
-        try JSONDecoder.harness.decode(T.self, from: data)
+        try JSONDecoder.corvid.decode(T.self, from: data)
     }
 }

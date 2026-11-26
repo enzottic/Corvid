@@ -128,7 +128,7 @@ public struct SequencedEvent: Codable, Sendable, Equatable {
 }
 
 public extension JSONEncoder {
-    static var harness: JSONEncoder {
+    static var corvid: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         return encoder
@@ -136,7 +136,7 @@ public extension JSONEncoder {
 }
 
 public extension JSONDecoder {
-    static var harness: JSONDecoder {
+    static var corvid: JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return decoder

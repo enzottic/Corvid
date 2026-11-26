@@ -8,6 +8,6 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>AgentHarness connects to the agent server running on your Mac.</string>
+	<string>Corvid connects to the agent server running on your Mac.</string>
 </dict>
 </plist>

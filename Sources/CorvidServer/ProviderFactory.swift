@@ -1,5 +1,5 @@
 import Foundation
-import HarnessShared
+import CorvidShared
 import SwiftAgentCore
 
 enum ProviderFactory {

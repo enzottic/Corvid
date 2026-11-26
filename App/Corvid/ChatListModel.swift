@@ -1,5 +1,5 @@
 import Foundation
-import HarnessClient
+import CorvidClient
 import Observation
 
 @Observable

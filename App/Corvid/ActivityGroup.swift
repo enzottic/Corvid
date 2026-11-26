@@ -1,4 +1,4 @@
-import HarnessClient
+import CorvidClient
 import SwiftUI
 
 enum TranscriptSegment: Identifiable {
