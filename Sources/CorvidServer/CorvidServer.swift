@@ -10,6 +10,7 @@ struct CorvidServer {
         let memory = MemoryStore(directory: config.dataDirectory)
         let tools: [AgentTool] = [
             CurrentTimeTool(), WebSearchTool(), FetchURLTool(), RememberTool(memory: memory), ForgetTool(memory: memory),
+            ListDirectoryTool(), ReadFileTool(), WriteFileTool(), EditFileTool(), RunCommandTool(),
         ]
         let runs = RunManager(store: store, config: config, tools: tools, memory: memory)
 

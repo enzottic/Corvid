@@ -48,6 +48,20 @@ swift run corvid-server
 
 Each persona and its conversation is stored as a JSON file under `personas/` in the data directory. Shared memory lives in `memory.json`.
 
+## Letting a persona use your Mac
+
+Turn on **Computer** under *Can Use* in a persona's settings. It's off for every persona until you do. That persona can then:
+
+- list folders and read text files anywhere your user account can reach (`list_directory`, `read_file`)
+- edit and create files (`edit_file`, `write_file`)
+- run shell commands through `zsh -lc` (`run_command`)
+
+Every edit, new file and command waits for you on an approval card, which shows the exact command or change. Files that usually hold secrets (`~/.ssh`, keychains, browser profiles, `.env`, `*.pem` and similar) can't be read directly. The persona has to ask through `run_command`, so you see and approve the request. Commands run as you, without `sudo`, and stop after 120 seconds unless the persona asks for up to 600.
+
+macOS keeps Desktop, Documents, Downloads, Mail and other folders private until you allow access. To let personas work there, add whatever launches the server (Terminal, iTerm, or the `corvid-server` binary) under System Settings → Privacy & Security → Full Disk Access, then restart the server.
+
+Anyone holding `CORVID_TOKEN` can start runs and approve requests, so use a long token if the server is reachable from other devices.
+
 ## Run the app
 
 Open `App/Corvid.xcodeproj`, set your team under Signing, and run on a simulator or your Mac. The default server URL is `http://127.0.0.1:8080`.

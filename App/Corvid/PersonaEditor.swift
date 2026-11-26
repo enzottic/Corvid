@@ -66,6 +66,7 @@ struct PersonaEditor: View {
     @State private var providerID: String?
     @State private var model: String?
     @State private var disabled: Set<PersonaCapability> = []
+    @State private var enabled: Set<PersonaCapability> = []
     @State private var saving = false
     @State private var errorMessage: String?
     @State private var summary: String?
@@ -220,9 +221,13 @@ struct PersonaEditor: View {
 
     private func allowedBinding(_ capability: PersonaCapability) -> Binding<Bool> {
         Binding {
-            !disabled.contains(capability)
+            capability.isOptIn ? enabled.contains(capability) : !disabled.contains(capability)
         } set: { allowed in
-            if allowed { disabled.remove(capability) } else { disabled.insert(capability) }
+            if capability.isOptIn {
+                if allowed { enabled.insert(capability) } else { enabled.remove(capability) }
+            } else {
+                if allowed { disabled.remove(capability) } else { disabled.insert(capability) }
+            }
         }
     }
 
@@ -234,6 +239,7 @@ struct PersonaEditor: View {
         providerID = persona.providerID
         model = persona.model
         disabled = persona.disabledCapabilities
+        enabled = persona.enabledCapabilities
     }
 
     private func save() async {
@@ -250,7 +256,8 @@ struct PersonaEditor: View {
                     avatar: avatar,
                     providerID: modelChanged ? providerID : nil,
                     model: modelChanged ? model : nil,
-                    disabledCapabilities: disabled
+                    disabledCapabilities: disabled,
+                    enabledCapabilities: enabled
                 ))
             } else {
                 result = try await personaList.create(CreatePersonaRequest(
@@ -259,7 +266,8 @@ struct PersonaEditor: View {
                     avatar: avatar,
                     providerID: providerID,
                     model: model,
-                    disabledCapabilities: disabled
+                    disabledCapabilities: disabled,
+                    enabledCapabilities: enabled
                 ))
             }
             saved(result)

@@ -17,14 +17,19 @@ public enum PersonaCapability: String, Codable, Sendable, CaseIterable, Identifi
     case clock
     case web
     case memory
+    case computer
 
     public var id: String { rawValue }
+
+    /// Off until the user turns it on for a persona, rather than on until they turn it off.
+    public var isOptIn: Bool { self == .computer }
 
     public var label: String {
         switch self {
         case .clock: return "Clock"
         case .web: return "Web search"
         case .memory: return "Memory"
+        case .computer: return "Computer"
         }
     }
 
@@ -33,6 +38,7 @@ public enum PersonaCapability: String, Codable, Sendable, CaseIterable, Identifi
         case .clock: return "Check the current date and time."
         case .web: return "Search the web and read pages."
         case .memory: return "See and save what Corvid knows about you."
+        case .computer: return "Read files on your Mac. Edits, new files and commands wait for your OK."
         }
     }
 }
@@ -60,6 +66,8 @@ public struct Persona: Codable, Sendable, Identifiable, Hashable {
     public var providerID: String
     public var model: String
     public var disabledCapabilities: Set<PersonaCapability>
+    /// Opt-in capabilities the user turned on. Ones that aren't opt-in are ignored here.
+    public var enabledCapabilities: Set<PersonaCapability>
     public var updatedAt: Date
     public var preview: String?
     public var isPinned: Bool
@@ -67,6 +75,7 @@ public struct Persona: Codable, Sendable, Identifiable, Hashable {
     public init(
         id: UUID, name: String, instructions: String = "", avatar: AvatarStyle = .standard,
         providerID: String, model: String, disabledCapabilities: Set<PersonaCapability> = [],
+        enabledCapabilities: Set<PersonaCapability> = [],
         updatedAt: Date, preview: String? = nil, isPinned: Bool = false
     ) {
         self.id = id
@@ -76,13 +85,30 @@ public struct Persona: Codable, Sendable, Identifiable, Hashable {
         self.providerID = providerID
         self.model = model
         self.disabledCapabilities = disabledCapabilities
+        self.enabledCapabilities = enabledCapabilities
         self.updatedAt = updatedAt
         self.preview = preview
         self.isPinned = isPinned
     }
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        instructions = try container.decode(String.self, forKey: .instructions)
+        avatar = try container.decode(AvatarStyle.self, forKey: .avatar)
+        providerID = try container.decode(String.self, forKey: .providerID)
+        model = try container.decode(String.self, forKey: .model)
+        disabledCapabilities = try container.decode(Set<PersonaCapability>.self, forKey: .disabledCapabilities)
+        // Saved before opt-in capabilities existed.
+        enabledCapabilities = try container.decodeIfPresent(Set<PersonaCapability>.self, forKey: .enabledCapabilities) ?? []
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        preview = try container.decodeIfPresent(String.self, forKey: .preview)
+        isPinned = try container.decode(Bool.self, forKey: .isPinned)
+    }
+
     public func allows(_ capability: PersonaCapability) -> Bool {
-        !disabledCapabilities.contains(capability)
+        capability.isOptIn ? enabledCapabilities.contains(capability) : !disabledCapabilities.contains(capability)
     }
 
     /// Pinned personas first, then most recently active.
@@ -99,10 +125,12 @@ public struct CreatePersonaRequest: Codable, Sendable {
     public var providerID: String?
     public var model: String?
     public var disabledCapabilities: Set<PersonaCapability>
+    public var enabledCapabilities: Set<PersonaCapability>?
 
     public init(
         name: String, instructions: String = "", avatar: AvatarStyle = .standard,
-        providerID: String? = nil, model: String? = nil, disabledCapabilities: Set<PersonaCapability> = []
+        providerID: String? = nil, model: String? = nil, disabledCapabilities: Set<PersonaCapability> = [],
+        enabledCapabilities: Set<PersonaCapability> = []
     ) {
         self.name = name
         self.instructions = instructions
@@ -110,6 +138,7 @@ public struct CreatePersonaRequest: Codable, Sendable {
         self.providerID = providerID
         self.model = model
         self.disabledCapabilities = disabledCapabilities
+        self.enabledCapabilities = enabledCapabilities
     }
 }
 
@@ -121,12 +150,14 @@ public struct UpdatePersonaRequest: Codable, Sendable {
     public var providerID: String?
     public var model: String?
     public var disabledCapabilities: Set<PersonaCapability>?
+    public var enabledCapabilities: Set<PersonaCapability>?
     public var isPinned: Bool?
 
     public init(
         name: String? = nil, instructions: String? = nil, avatar: AvatarStyle? = nil,
         providerID: String? = nil, model: String? = nil,
-        disabledCapabilities: Set<PersonaCapability>? = nil, isPinned: Bool? = nil
+        disabledCapabilities: Set<PersonaCapability>? = nil, enabledCapabilities: Set<PersonaCapability>? = nil,
+        isPinned: Bool? = nil
     ) {
         self.name = name
         self.instructions = instructions
@@ -134,6 +165,7 @@ public struct UpdatePersonaRequest: Codable, Sendable {
         self.providerID = providerID
         self.model = model
         self.disabledCapabilities = disabledCapabilities
+        self.enabledCapabilities = enabledCapabilities
         self.isPinned = isPinned
     }
 }

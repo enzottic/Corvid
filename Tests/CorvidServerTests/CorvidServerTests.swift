@@ -266,6 +266,26 @@ final class PersonaPromptTests: XCTestCase {
         XCTAssertEqual(PersonaPrompt.tools(tools, for: restricted).map(\.name), ["current_time", "other"])
         XCTAssertEqual(PersonaPrompt.tools(tools, for: persona()).count, tools.count)
     }
+
+    func testComputerIsOffUntilTurnedOn() {
+        let tools = ["current_time", "read_file", "run_command"].map { NamedTool(name: $0) }
+        XCTAssertEqual(PersonaPrompt.tools(tools, for: persona()).map(\.name), ["current_time"])
+        XCTAssertFalse(PersonaPrompt.build(persona: persona(), memories: []).contains("run_command"))
+
+        var trusted = persona()
+        trusted.enabledCapabilities = [.computer]
+        XCTAssertEqual(PersonaPrompt.tools(tools, for: trusted).count, 3)
+        XCTAssertTrue(PersonaPrompt.build(persona: trusted, memories: []).contains("approves every edit"))
+    }
+
+    func testPersonasSavedBeforeOptInCapabilitiesStillLoad() throws {
+        let saved = Data(#"{"id":"\#(UUID().uuidString)","name":"Ada","instructions":"","avatar":{"symbol":"sparkle","color":"purple"},"providerID":"omlx","model":"m","disabledCapabilities":["web"],"updatedAt":"2026-01-01T00:00:00Z","isPinned":false}"#.utf8)
+        let decoded = try JSONDecoder.corvid.decode(Persona.self, from: saved)
+        XCTAssertEqual(decoded.enabledCapabilities, [])
+        XCTAssertFalse(decoded.allows(.computer))
+        XCTAssertFalse(decoded.allows(.web))
+        XCTAssertTrue(decoded.allows(.clock))
+    }
 }
 
 final class HistoryWindowTests: XCTestCase {
@@ -426,5 +446,110 @@ final class SummaryTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Summary of earlier parts of this conversation"))
         XCTAssertTrue(prompt.contains("- The user is learning Rust."))
         XCTAssertFalse(PersonaPrompt.build(persona: persona, memories: []).contains("Summary of earlier"))
+    }
+}
+
+final class ComputerToolTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("corvid-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
+
+    func testWriteReadAndEdit() async throws {
+        let file = path("notes/todo.txt")
+        _ = try await WriteFileTool().execute(input: ["path": .string(file), "content": .string("one\ntwo\nthree")])
+        let read = try await ReadFileTool().execute(input: ["path": .string(file)])
+        XCTAssertEqual(read, "1\tone\n2\ttwo\n3\tthree\n")
+
+        _ = try await EditFileTool().execute(input: ["path": .string(file), "old_string": .string("two"), "new_string": .string("2")])
+        XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), "one\n2\nthree")
+
+        let section = try await ReadFileTool().execute(input: ["path": .string(file), "offset": .number(2), "limit": .number(1)])
+        XCTAssertTrue(section.hasPrefix("2\t2\n"))
+        XCTAssertTrue(section.contains("Use offset 3"))
+    }
+
+    func testEditRefusesMissingAndAmbiguousMatches() async throws {
+        let file = path("a.txt")
+        try "x x".write(toFile: file, atomically: true, encoding: .utf8)
+        let edit = EditFileTool()
+        do {
+            _ = try await edit.execute(input: ["path": .string(file), "old_string": .string("x"), "new_string": .string("y")])
+            XCTFail("Expected an ambiguous match")
+        } catch ComputerToolError.ambiguousMatch(_, let count) {
+            XCTAssertEqual(count, 2)
+        }
+        do {
+            _ = try await edit.execute(input: ["path": .string(file), "old_string": .string("z"), "new_string": .string("y")])
+            XCTFail("Expected no match")
+        } catch ComputerToolError.matchNotFound {}
+        _ = try await edit.execute(input: ["path": .string(file), "old_string": .string("x"), "new_string": .string("y"), "replace_all": .bool(true)])
+        XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), "y y")
+    }
+
+    func testSecretsAndBinariesAreNotReadDirectly() async throws {
+        try "TOKEN=1".write(toFile: path(".env"), atomically: true, encoding: .utf8)
+        try Data([0, 1, 2]).write(to: URL(fileURLWithPath: path("blob.bin")))
+        do {
+            _ = try await ReadFileTool().execute(input: ["path": .string(path(".env"))])
+            XCTFail("Expected a refusal")
+        } catch ComputerToolError.sensitive {}
+        do {
+            _ = try await ReadFileTool().execute(input: ["path": .string(path("blob.bin"))])
+            XCTFail("Expected a refusal")
+        } catch ComputerToolError.binary {}
+        XCTAssertTrue(ComputerAccess.isSensitive(try ComputerAccess.resolve("~/.ssh/config")))
+        XCTAssertFalse(ComputerAccess.isSensitive(try ComputerAccess.resolve("~/Projects/readme.md")))
+    }
+
+    func testSymlinksAreResolvedBeforeTheSecretCheck() async throws {
+        try "TOKEN=1".write(toFile: path(".env"), atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: path("innocent.txt"), withDestinationPath: path(".env"))
+        do {
+            _ = try await ReadFileTool().execute(input: ["path": .string(path("innocent.txt"))])
+            XCTFail("Expected a refusal")
+        } catch ComputerToolError.sensitive {}
+    }
+
+    func testListingShowsFoldersAndSkipsHiddenFiles() async throws {
+        try FileManager.default.createDirectory(atPath: path("sub"), withIntermediateDirectories: true)
+        try "hi".write(toFile: path("b.txt"), atomically: true, encoding: .utf8)
+        try "hi".write(toFile: path(".hidden"), atomically: true, encoding: .utf8)
+        let listing = try await ListDirectoryTool().execute(input: ["path": .string(folder.path)])
+        XCTAssertTrue(listing.contains("sub/"))
+        XCTAssertTrue(listing.contains("b.txt"))
+        XCTAssertFalse(listing.contains(".hidden"))
+    }
+
+    func testCommandsReportOutputExitCodeAndFolder() async throws {
+        let result = try await RunCommandTool().execute(input: [
+            "command": .string("pwd; echo oops >&2; exit 3"),
+            "working_directory": .string(folder.path),
+        ])
+        XCTAssertTrue(result.contains(folder.resolvingSymlinksInPath().path))
+        XCTAssertTrue(result.contains("oops"))
+        XCTAssertTrue(result.hasSuffix("Exit code 3."))
+    }
+
+    func testCommandsStopAtTheirTimeout() async throws {
+        let started = Date()
+        let result = try await RunCommandTool().execute(input: ["command": .string("sleep 30"), "timeout_seconds": .number(1)])
+        XCTAssertTrue(result.contains("timed out"))
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+
+    func testApprovalSummariesShowTheExactChange() {
+        let command = RunCommandTool().humanReadableSummary(for: ["command": .string("git status"), "working_directory": .string("~/Projects")])
+        XCTAssertEqual(command, "Run a command in ~/Projects\ngit status")
+        let edit = EditFileTool().humanReadableSummary(for: ["path": .string("~/a.txt"), "old_string": .string("old"), "new_string": .string("new")])
+        XCTAssertEqual(edit, "Edit ~/a.txt\n- old\n+ new")
     }
 }

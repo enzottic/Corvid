@@ -55,6 +55,7 @@ actor PersonaStore {
             providerID: providerID,
             model: model,
             disabledCapabilities: request.disabledCapabilities,
+            enabledCapabilities: request.enabledCapabilities ?? [],
             updatedAt: Date()
         )
         personas[persona.id] = StoredPersona(persona: persona, messages: [])
@@ -80,6 +81,9 @@ actor PersonaStore {
         }
         if let disabled = changes.disabledCapabilities {
             stored.persona.disabledCapabilities = disabled
+        }
+        if let enabled = changes.enabledCapabilities {
+            stored.persona.enabledCapabilities = enabled
         }
         if let isPinned = changes.isPinned {
             stored.persona.isPinned = isPinned
