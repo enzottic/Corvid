@@ -48,6 +48,20 @@ swift run corvid-server
 
 Each persona and its conversation is stored as a JSON file under `personas/` in the data directory. Shared memory lives in `memory.json`.
 
+## Keep it running and reach it from your phone
+
+`scripts/corvid` installs the server as a launchd agent. It starts at login, restarts if it crashes, and keeps the Mac from idle-sleeping while it runs.
+
+```bash
+scripts/corvid install
+```
+
+`install` builds a release binary into `~/Library/Application Support/Corvid/bin`, generates a token in `server-token` next to it (readable only by you), and listens on `0.0.0.0:8080`. Other commands are `update` (rebuild and restart), `start`, `stop`, `restart`, `status`, `logs`, `token` (copy the token to the clipboard) and `uninstall`. Logs go to `~/Library/Logs/Corvid/server.log`.
+
+To reach the server away from home, sign in to Tailscale on the Mac and your phone. Then `scripts/corvid status` prints the app URL (`http://<mac>.<tailnet>.ts.net:8080`). Enter that URL in the app's settings, then paste the token with `scripts/corvid token`. The app allows plain HTTP to `ts.net` names because Tailscale already encrypts the traffic.
+
+A laptop still sleeps when you close the lid, unless it's on power with an external display. Leave it open or use a Mac that stays on.
+
 ## Letting a persona use your Mac
 
 Turn on **Computer** under *Can Use* in a persona's settings. It's off for every persona until you do. That persona can then:
