@@ -1,0 +1,160 @@
+import Foundation
+import HarnessShared
+
+@_exported import HarnessShared
+
+public struct HarnessConnection: Codable, Sendable, Equatable {
+    public var baseURL: URL
+    public var token: String?
+
+    public init(baseURL: URL, token: String? = nil) {
+        self.baseURL = baseURL
+        self.token = token
+    }
+
+    public static let localDefault = HarnessConnection(baseURL: URL(string: "http://127.0.0.1:8080")!)
+}
+
+public enum HarnessAPIError: LocalizedError, Sendable {
+    case badStatus(Int, String)
+    case runGone
+
+    public var errorDescription: String? {
+        switch self {
+        case .badStatus(401, _): return "The server rejected the token."
+        case .badStatus(let code, let body): return body.isEmpty ? "Server error (\(code))." : "Server error (\(code)): \(body)"
+        case .runGone: return "The run is no longer available on the server."
+        }
+    }
+}
+
+public final class HarnessAPI: Sendable {
+    public let connection: HarnessConnection
+    private let session: URLSession
+
+    public init(connection: HarnessConnection) {
+        self.connection = connection
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 600
+        configuration.waitsForConnectivity = false
+        self.session = URLSession(configuration: configuration)
+    }
+
+    public func health() async throws {
+        _ = try await send(request("GET", "health"))
+    }
+
+    public func models() async throws -> ModelList {
+        try await get("api/models")
+    }
+
+    public func listChats() async throws -> [ChatSummary] {
+        try await get("api/chats")
+    }
+
+    public func createChat(providerID: String? = nil, model: String? = nil) async throws -> ChatSummary {
+        var req = request("POST", "api/chats")
+        req.httpBody = try JSONEncoder.harness.encode(CreateChatRequest(providerID: providerID, model: model))
+        return try await decode(send(req))
+    }
+
+    public func chat(_ id: UUID) async throws -> ChatDetail {
+        try await get("api/chats/\(id.uuidString)")
+    }
+
+    public func changeModel(of chatID: UUID, providerID: String, model: String) async throws -> ChatSummary {
+        var req = request("PUT", "api/chats/\(chatID.uuidString)/model")
+        req.httpBody = try JSONEncoder.harness.encode(ChangeModelRequest(providerID: providerID, model: model))
+        return try await decode(send(req))
+    }
+
+    public func deleteChat(_ id: UUID) async throws {
+        _ = try await send(request("DELETE", "api/chats/\(id.uuidString)"))
+    }
+
+    public func sendMessage(_ text: String, to chatID: UUID) async throws -> UUID {
+        var req = request("POST", "api/chats/\(chatID.uuidString)/messages")
+        req.httpBody = try JSONEncoder.harness.encode(SendMessageRequest(text: text))
+        let response: StartRunResponse = try await decode(send(req))
+        return response.runID
+    }
+
+    public func cancelRun(_ runID: UUID) async throws {
+        _ = try await send(request("POST", "api/runs/\(runID.uuidString)/cancel"))
+    }
+
+    public func events(runID: UUID, after: Int = 0) -> AsyncThrowingStream<SequencedEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                var lastSeq = after
+                var failures = 0
+                while !Task.isCancelled {
+                    do {
+                        var req = request("GET", "api/runs/\(runID.uuidString)/events", query: [URLQueryItem(name: "after", value: String(lastSeq))])
+                        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                        let (bytes, response) = try await session.bytes(for: req)
+                        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                        if status == 404 { throw HarnessAPIError.runGone }
+                        guard (200..<300).contains(status) else { throw HarnessAPIError.badStatus(status, "") }
+
+                        for try await line in bytes.lines {
+                            guard line.hasPrefix("data:") else { continue }
+                            let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                            let event = try JSONDecoder.harness.decode(SequencedEvent.self, from: Data(payload.utf8))
+                            guard event.seq > lastSeq else { continue }
+                            lastSeq = event.seq
+                            failures = 0
+                            continuation.yield(event)
+                            if event.event == .done {
+                                continuation.finish()
+                                return
+                            }
+                        }
+                    } catch let error as HarnessAPIError {
+                        continuation.finish(throwing: error)
+                        return
+                    } catch {
+                        if Task.isCancelled { break }
+                        failures += 1
+                        if failures > 8 {
+                            continuation.finish(throwing: error)
+                            return
+                        }
+                    }
+                    try? await Task.sleep(for: .milliseconds(min(250 * (1 << failures), 4000)))
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func request(_ method: String, _ path: String, query: [URLQueryItem] = []) -> URLRequest {
+        var components = URLComponents(url: connection.baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { components.queryItems = query }
+        var req = URLRequest(url: components.url!)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = connection.token, !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return req
+    }
+
+    private func get<T: Decodable>(_ path: String) async throws -> T {
+        try await decode(send(request("GET", path)))
+    }
+
+    private func send(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw HarnessAPIError.badStatus(status, String(decoding: data, as: UTF8.self))
+        }
+        return data
+    }
+
+    private func decode<T: Decodable>(_ data: Data) throws -> T {
+        try JSONDecoder.harness.decode(T.self, from: data)
+    }
+}

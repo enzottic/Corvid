@@ -1,0 +1,183 @@
+import Foundation
+import HarnessShared
+import SwiftAgentCore
+
+actor Run {
+    let id: UUID
+    let chatID: UUID
+    let startedAt = Date()
+    private(set) var log: [SequencedEvent] = []
+    private(set) var isFinished = false
+    private var subscribers: [UUID: AsyncStream<SequencedEvent>.Continuation] = [:]
+    private var task: Task<Void, Never>?
+
+    init(id: UUID = UUID(), chatID: UUID) {
+        self.id = id
+        self.chatID = chatID
+    }
+
+    func attach(_ task: Task<Void, Never>) {
+        self.task = task
+    }
+
+    func cancel() {
+        task?.cancel()
+    }
+
+    func publish(_ event: RunEvent) {
+        guard !isFinished else { return }
+        let sequenced = SequencedEvent(seq: log.count + 1, event: event)
+        log.append(sequenced)
+        for continuation in subscribers.values {
+            continuation.yield(sequenced)
+        }
+        if event == .done {
+            isFinished = true
+            for continuation in subscribers.values {
+                continuation.finish()
+            }
+            subscribers.removeAll()
+        }
+    }
+
+    func subscribe(after: Int) -> AsyncStream<SequencedEvent> {
+        let (stream, continuation) = AsyncStream.makeStream(of: SequencedEvent.self, bufferingPolicy: .unbounded)
+        for event in log where event.seq > after {
+            continuation.yield(event)
+        }
+        if isFinished {
+            continuation.finish()
+            return stream
+        }
+        let key = UUID()
+        subscribers[key] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeSubscriber(key) }
+        }
+        return stream
+    }
+
+    private func removeSubscriber(_ key: UUID) {
+        subscribers[key] = nil
+    }
+}
+
+enum RunError: Error {
+    case chatNotFound
+    case alreadyRunning(UUID)
+    case unknownProvider(String)
+}
+
+actor RunManager {
+    private let store: ChatStore
+    private let config: ServerConfig
+    private let tools: [AgentTool]
+    private var runs: [UUID: Run] = [:]
+    private var activeRunByChat: [UUID: UUID] = [:]
+
+    init(store: ChatStore, config: ServerConfig, tools: [AgentTool]) {
+        self.store = store
+        self.config = config
+        self.tools = tools
+    }
+
+    func run(_ id: UUID) -> Run? {
+        runs[id]
+    }
+
+    func activeRunID(forChat chatID: UUID) -> UUID? {
+        activeRunByChat[chatID]
+    }
+
+    func start(chatID: UUID, text: String) async throws -> UUID {
+        guard let chat = await store.get(chatID) else { throw RunError.chatNotFound }
+        guard let endpoint = config.provider(chat.summary.providerID) else { throw RunError.unknownProvider(chat.summary.providerID) }
+        if let existing = activeRunByChat[chatID] { throw RunError.alreadyRunning(existing) }
+
+        pruneFinishedRuns()
+
+        let run = Run(chatID: chatID)
+        runs[run.id] = run
+        activeRunByChat[chatID] = run.id
+
+        let history = chat.messages
+        let loopConfig = AgentLoopConfig(
+            provider: ProviderFactory.make(endpoint, model: chat.summary.model, useToolFallback: config.useToolFallback),
+            tools: tools,
+            buildSystemPrompt: { Self.systemPrompt() },
+            confirmationHandler: { _, _ in false },
+            llmCallTimeout: 300
+        )
+
+        let store = self.store
+        let task = Task {
+            // The loop re-emits messageAppended for the history passed in.
+            var alreadyStored = history.count
+            var pendingReasoning = ""
+            let events = runAgentLoop(
+                config: loopConfig,
+                initialMessages: history + [.text(role: .user, text)],
+                onEvent: { _ in }
+            )
+            for await event in events {
+                switch event {
+                case .messageAppended(let message):
+                    if alreadyStored > 0 {
+                        alreadyStored -= 1
+                    } else if message.role == .assistant {
+                        await store.append(message, reasoning: pendingReasoning, to: chatID)
+                        pendingReasoning = ""
+                    } else {
+                        await store.append(message, to: chatID)
+                    }
+                case .messageTextDelta(let delta):
+                    await run.publish(.textDelta(text: delta))
+                case .messageReasoningDelta(let delta):
+                    pendingReasoning += delta
+                    await run.publish(.reasoningDelta(text: delta))
+                case .toolExecutionStart(let name, let input):
+                    await run.publish(.toolStarted(name: name, summary: DisplayMapping.argumentSummary(input)))
+                case .toolExecutionEnd(let name, let result, let isError):
+                    await run.publish(.toolFinished(name: name, result: String(result.prefix(500)), isError: isError))
+                case .error(let error):
+                    await run.publish(.error(error.localizedDescription))
+                default:
+                    break
+                }
+            }
+            await run.publish(.done)
+            await self.finished(run)
+        }
+        await run.attach(task)
+        return run.id
+    }
+
+    func cancel(runID: UUID) async {
+        await runs[runID]?.cancel()
+    }
+
+    private func finished(_ run: Run) {
+        if activeRunByChat[run.chatID] == run.id {
+            activeRunByChat[run.chatID] = nil
+        }
+    }
+
+    private func pruneFinishedRuns() {
+        let cutoff = Date().addingTimeInterval(-600)
+        for (id, run) in runs where run.startedAt < cutoff && !activeRunByChat.values.contains(id) {
+            runs[id] = nil
+        }
+    }
+
+    static func systemPrompt() -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .full
+        formatter.timeStyle = .short
+        return """
+        You are a helpful, concise assistant running on the user's own computer.
+        Use the available tools when they help answer accurately; don't invent tool results.
+        Format answers with Markdown when it improves readability.
+        Current date and time: \(formatter.string(from: Date())).
+        """
+    }
+}

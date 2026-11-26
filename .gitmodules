@@ -1,0 +1,3 @@
+[submodule "Vendor/SwiftAgentCore"]
+	path = Vendor/SwiftAgentCore
+	url = https://github.com/enzottic/SwiftAgentCore

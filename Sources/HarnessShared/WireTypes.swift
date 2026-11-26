@@ -1,0 +1,144 @@
+import Foundation
+
+public struct ChatSummary: Codable, Sendable, Identifiable, Hashable {
+    public var id: UUID
+    public var title: String
+    public var providerID: String
+    public var model: String
+    public var updatedAt: Date
+    public var preview: String?
+
+    public init(id: UUID, title: String, providerID: String, model: String, updatedAt: Date, preview: String? = nil) {
+        self.id = id
+        self.title = title
+        self.providerID = providerID
+        self.model = model
+        self.updatedAt = updatedAt
+        self.preview = preview
+    }
+}
+
+public struct DisplayItem: Codable, Sendable, Identifiable, Hashable {
+    public enum Kind: String, Codable, Sendable {
+        case user
+        case assistant
+        case tool
+        case reasoning
+    }
+
+    public var id: String
+    public var kind: Kind
+    public var text: String
+    public var toolName: String?
+    public var isError: Bool
+
+    public init(id: String = UUID().uuidString, kind: Kind, text: String, toolName: String? = nil, isError: Bool = false) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+        self.toolName = toolName
+        self.isError = isError
+    }
+}
+
+public struct ChatDetail: Codable, Sendable {
+    public var summary: ChatSummary
+    public var items: [DisplayItem]
+    public var activeRunID: UUID?
+
+    public init(summary: ChatSummary, items: [DisplayItem], activeRunID: UUID?) {
+        self.summary = summary
+        self.items = items
+        self.activeRunID = activeRunID
+    }
+}
+
+public struct ChangeModelRequest: Codable, Sendable {
+    public var providerID: String
+    public var model: String
+
+    public init(providerID: String, model: String) {
+        self.providerID = providerID
+        self.model = model
+    }
+}
+
+public struct CreateChatRequest: Codable, Sendable {
+    public var providerID: String?
+    public var model: String?
+
+    public init(providerID: String? = nil, model: String? = nil) {
+        self.providerID = providerID
+        self.model = model
+    }
+}
+
+public struct SendMessageRequest: Codable, Sendable {
+    public var text: String
+    public init(text: String) { self.text = text }
+}
+
+public struct StartRunResponse: Codable, Sendable {
+    public var runID: UUID
+    public init(runID: UUID) { self.runID = runID }
+}
+
+public struct ProviderModels: Codable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var name: String
+    public var isReachable: Bool
+    public var models: [String]
+
+    public init(id: String, name: String, isReachable: Bool, models: [String]) {
+        self.id = id
+        self.name = name
+        self.isReachable = isReachable
+        self.models = models
+    }
+}
+
+public struct ModelList: Codable, Sendable {
+    public var defaultProviderID: String
+    public var defaultModel: String?
+    public var providers: [ProviderModels]
+
+    public init(defaultProviderID: String, defaultModel: String?, providers: [ProviderModels]) {
+        self.defaultProviderID = defaultProviderID
+        self.defaultModel = defaultModel
+        self.providers = providers
+    }
+}
+
+public enum RunEvent: Codable, Sendable, Equatable {
+    case textDelta(text: String)
+    case reasoningDelta(text: String)
+    case toolStarted(name: String, summary: String)
+    case toolFinished(name: String, result: String, isError: Bool)
+    case error(String)
+    case done
+}
+
+public struct SequencedEvent: Codable, Sendable, Equatable {
+    public var seq: Int
+    public var event: RunEvent
+    public init(seq: Int, event: RunEvent) {
+        self.seq = seq
+        self.event = event
+    }
+}
+
+public extension JSONEncoder {
+    static var harness: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+}
+
+public extension JSONDecoder {
+    static var harness: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+}
