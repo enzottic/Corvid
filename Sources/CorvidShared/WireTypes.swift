@@ -165,9 +165,12 @@ public struct PersonaDetail: Codable, Sendable {
     public var persona: Persona
     public var items: [DisplayItem]
     public var activeRunID: UUID?
+    /// What the persona remembers of older messages it no longer sees directly.
+    public var summary: String?
 
-    public init(persona: Persona, items: [DisplayItem], activeRunID: UUID?) {
+    public init(persona: Persona, items: [DisplayItem], activeRunID: UUID?, summary: String? = nil) {
         self.persona = persona
+        self.summary = summary
         self.items = items
         self.activeRunID = activeRunID
     }

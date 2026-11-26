@@ -7,6 +7,7 @@ struct ChatView: View {
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
     @AppStorage(PreferenceKey.showsThinking) private var showsThinking = true
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ScrollView {
@@ -97,50 +98,56 @@ struct ChatView: View {
         #endif
     }
 
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message \(model.name)", text: $draft, axis: .vertical)
-                    .lineLimit(1...6)
-                    .textFieldStyle(.plain)
-                    .focused($composerFocused)
-                    .onSubmit(send)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 44)
-                    .background(.background.secondary, in: .rect(cornerRadius: 22))
-                sendOrStopButton
-            }
+    private var canSend: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
-            ModelMenu(
-                currentProviderID: model.providerID,
-                currentModel: model.modelName,
-                select: model.switchModel
-            )
-            .disabled(model.isRunning)
-            .padding(.leading, 14)
+    /// A rounded field with the send (or stop) button tucked inside its trailing edge.
+    /// The button only appears once there's something to send.
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            TextField("Message \(model.name)", text: $draft, axis: .vertical)
+                .lineLimit(1...6)
+                .textFieldStyle(.plain)
+                .focused($composerFocused)
+                .onSubmit(send)
+                .padding(.leading, 16)
+                .padding(.trailing, 8)
+                .padding(.vertical, 11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if model.isRunning {
+                composerButton("Stop", systemImage: "stop.fill", action: model.cancelRun)
+            } else if canSend {
+                composerButton("Send", systemImage: "arrow.up", action: send)
+                    .keyboardShortcut(.return, modifiers: .command)
+            }
         }
+        .frame(minHeight: Self.fieldHeight)
+        .composerSurface(cornerRadius: Self.fieldHeight / 2)
+        .animation(.snappy(duration: 0.2), value: canSend)
+        .animation(.snappy(duration: 0.2), value: model.isRunning)
         .padding(.horizontal)
         .padding(.vertical, 8)
     }
 
-    @ViewBuilder
-    private var sendOrStopButton: some View {
-        Group {
-            if model.isRunning {
-                Button("Stop", systemImage: "stop.circle.fill", action: model.cancelRun)
-            } else {
-                Button("Send", systemImage: "arrow.up.circle.fill", action: send)
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .keyboardShortcut(.return, modifiers: .command)
-            }
+    private static let fieldHeight: CGFloat = 44
+    private static let buttonInset: CGFloat = 5
+
+    private func composerButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            // Black in light mode; white in dark mode so it doesn't vanish into the field.
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
+                .frame(width: Self.fieldHeight - Self.buttonInset * 2, height: Self.fieldHeight - Self.buttonInset * 2)
+                .background(colorScheme == .dark ? Color.white : Color.black, in: .circle)
+                .contentShape(.circle)
         }
-        .labelStyle(.iconOnly)
-        .font(.system(size: 38))
-        .frame(width: 44, height: 44)
-        .contentShape(.circle)
         .buttonStyle(.plain)
-        .foregroundStyle(.tint)
+        .accessibilityLabel(title)
+        .padding(Self.buttonInset)
+        .transition(.scale(scale: 0.5).combined(with: .opacity))
     }
 
     private var greeting: some View {
@@ -159,52 +166,27 @@ struct ChatView: View {
     }
 
     private func send() {
+        guard canSend, !model.isRunning else { return }
         let text = draft
         draft = ""
         model.send(text)
     }
 }
 
-struct ModelMenu: View {
-    @Environment(ModelCatalog.self) private var catalog
-    let currentProviderID: String
-    let currentModel: String
-    var placeholder = "Model"
-    let select: (_ providerID: String, _ model: String) -> Void
-
-    var body: some View {
-        Menu {
-            ForEach(catalog.reachableProviders) { provider in
-                Section(provider.name) {
-                    ForEach(provider.models, id: \.self) { name in
-                        Button {
-                            select(provider.id, name)
-                        } label: {
-                            if provider.id == currentProviderID, name == currentModel {
-                                Label(name, systemImage: "checkmark")
-                            } else {
-                                Text(name)
-                            }
-                        }
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(currentModel.isEmpty ? placeholder : currentModel)
-                Image(systemName: "chevron.up.chevron.down")
-                    .imageScale(.small)
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .fixedSize()
-    }
-}
-
 private extension View {
+    /// Liquid Glass where the OS has it, a plain filled field elsewhere.
+    @ViewBuilder
+    func composerSurface(cornerRadius: CGFloat) -> some View {
+        if #available(iOS 26, macOS 26, *) {
+            // Glass sits behind the field so it doesn't tint the text or the send button.
+            background {
+                Color.clear.glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius))
+            }
+        } else {
+            background(.background.secondary, in: .rect(cornerRadius: cornerRadius))
+        }
+    }
+
     func bubble(foreground: AnyShapeStyle, background: AnyShapeStyle) -> some View {
         textSelection(.enabled)
             .padding(.horizontal, 14)

@@ -19,8 +19,6 @@ final class ChatViewModel {
     private(set) var liveItems: [DisplayItem] = []
     private(set) var name = ""
     private(set) var avatar = AvatarStyle.standard
-    private(set) var providerID = ""
-    private(set) var modelName = ""
     private(set) var isRunning = false
     private(set) var runningToolID: String?
     private(set) var isTyping = false
@@ -40,7 +38,6 @@ final class ChatViewModel {
     private var quietTimer: Task<Void, Never>?
     private var liveCounter = 0
     private var loadTask: Task<Void, Never>?
-    private var modelChangeTask: Task<Void, Never>?
 
     init(
         personaID: UUID,
@@ -92,38 +89,13 @@ final class ChatViewModel {
         savedItems.append(DisplayItem(id: nextLiveID(), kind: .user, text: text))
         insertedItemCount += 1
         isRunning = true
-        let pendingModelChange = modelChangeTask
         Task {
-            // Let an in-flight model switch land first so the server doesn't see it mid-run.
-            await pendingModelChange?.value
             do {
                 let runID = try await api.sendMessage(text, to: personaID)
                 follow(runID: runID)
             } catch {
                 errorMessage = error.localizedDescription
                 isRunning = false
-            }
-        }
-    }
-
-    func switchModel(providerID: String, model: String) {
-        guard !isRunning, providerID != self.providerID || model != modelName else { return }
-        let previous = (providerID: self.providerID, model: modelName)
-        let previousTask = modelChangeTask
-        // Optimistic, so the picker reflects the choice immediately.
-        self.providerID = providerID
-        modelName = model
-        errorMessage = nil
-        modelChangeTask = Task {
-            await previousTask?.value
-            do {
-                let persona = try await api.updatePersona(personaID, UpdatePersonaRequest(providerID: providerID, model: model))
-                apply(persona)
-                onPersonaChange(persona)
-            } catch {
-                self.providerID = previous.providerID
-                modelName = previous.model
-                errorMessage = error.localizedDescription
             }
         }
     }
@@ -283,8 +255,6 @@ final class ChatViewModel {
     private func apply(_ persona: Persona) {
         name = persona.name
         avatar = persona.avatar
-        providerID = persona.providerID
-        modelName = persona.model
     }
 
     private func nextLiveID() -> String {

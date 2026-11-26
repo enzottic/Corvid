@@ -138,6 +138,10 @@ final class PersonaStoreTests: XCTestCase {
 final class PreviewTests: XCTestCase {
     func testPreviewCollapsesWhitespaceAndSkipsToolMessages() {
         XCTAssertEqual(PersonaStore.preview(of: .text(role: .assistant, "Done.\n\n  All good")), "Done. All good")
+        XCTAssertEqual(
+            PersonaStore.preview(of: .text(role: .assistant, "## Fix\n- Use **`let`** here:\n```swift\nlet x = 1\n```")),
+            "Fix Use let here: let x = 1"
+        )
         XCTAssertNil(PersonaStore.preview(of: LLMMessage(role: .assistant, contentBlocks: [.toolUse(id: "1", name: "x", input: [:])])))
         XCTAssertNil(PersonaStore.preview(of: LLMMessage(role: .tool, contentBlocks: [.toolResult(toolUseId: "1", content: "r", isError: false)])))
     }
@@ -351,5 +355,76 @@ final class ErrorMessageTests: XCTestCase {
 
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         XCTAssertTrue(names.contains { $0.hasPrefix("memory.unreadable-") })
+    }
+}
+
+final class SummaryTests: XCTestCase {
+    private let longText = String(repeating: "word ", count: 400)
+
+    private func conversation(turns: Int) -> [LLMMessage] {
+        (0..<turns).flatMap { index -> [LLMMessage] in
+            [.text(role: .user, "Question \(index) \(longText)"), .text(role: .assistant, "Answer \(index)")]
+        }
+    }
+
+    func testNoCutWhileTheWindowFits() {
+        let messages = conversation(turns: 2)
+        XCTAssertNil(HistoryWindow.compactionCut(messages, from: 0, tokenBudget: 100_000))
+    }
+
+    func testCutLandsOnATurnStartAndLeavesRoomToGrow() throws {
+        let messages = conversation(turns: 8)
+        let perTurn = HistoryWindow.estimatedTokens(messages[0]) + HistoryWindow.estimatedTokens(messages[1])
+        let budget = perTurn * 6
+        let cut = try XCTUnwrap(HistoryWindow.compactionCut(messages, from: 0, tokenBudget: budget))
+        XCTAssertEqual(messages[cut].role, .user)
+        let remaining = messages[cut...].reduce(0) { $0 + HistoryWindow.estimatedTokens($1) }
+        XCTAssertLessThanOrEqual(remaining, Int(Double(budget) * 0.75))
+        XCTAssertNil(HistoryWindow.compactionCut(messages, from: cut, tokenBudget: budget))
+    }
+
+    func testSummaryIsSavedOnlyIfTheConversationDidNotChange() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = PersonaStore(directory: directory)
+        let persona = try await store.create(CreatePersonaRequest(name: "Ada"), providerID: "omlx", model: "m")
+        for message in conversation(turns: 3) { await store.append(message, to: persona.id) }
+
+        let applied = await store.applySummary("Talked about questions 0-1.", through: 4, replacing: 0, to: persona.id)
+        XCTAssertTrue(applied)
+        let stale = await store.applySummary("Stale.", through: 6, replacing: 0, to: persona.id)
+        XCTAssertFalse(stale)
+
+        let reloaded = await PersonaStore(directory: directory).get(persona.id)
+        XCTAssertEqual(reloaded?.summary, "Talked about questions 0-1.")
+        XCTAssertEqual(reloaded?.historyStart, 4)
+
+        _ = await store.clearMessages(of: persona.id)
+        let cleared = await store.get(persona.id)
+        XCTAssertNil(cleared?.summary)
+        XCTAssertEqual(cleared?.historyStart, 0)
+        let afterClear = await store.applySummary("Late.", through: 4, replacing: 4, to: persona.id)
+        XCTAssertFalse(afterClear)
+    }
+
+    func testTranscriptNamesSpeakersAndClipsToolResults() {
+        let messages: [LLMMessage] = [
+            .text(role: .user, "What's new?"),
+            LLMMessage(role: .assistant, contentBlocks: [.text("One sec."), .toolUse(id: "1", name: "web_search", input: [:])]),
+            LLMMessage(role: .tool, contentBlocks: [.toolResult(toolUseId: "1", content: String(repeating: "x", count: 500), isError: false)]),
+        ]
+        let lines = ConversationSummarizer.transcript(messages, personaName: "Ada").split(separator: "\n")
+        XCTAssertEqual(lines[0], "User: What's new?")
+        XCTAssertEqual(lines[1], "Ada: One sec.")
+        XCTAssertEqual(lines[2], "[Ada used web_search]")
+        XCTAssertTrue(lines[3].hasSuffix("…]"))
+        XCTAssertLessThan(lines[3].count, 330)
+    }
+
+    func testPromptIncludesTheSummary() {
+        let persona = Persona(id: UUID(), name: "Ada", providerID: "omlx", model: "m", updatedAt: Date())
+        let prompt = PersonaPrompt.build(persona: persona, memories: [], summary: "- The user is learning Rust.")
+        XCTAssertTrue(prompt.contains("Summary of earlier parts of this conversation"))
+        XCTAssertTrue(prompt.contains("- The user is learning Rust."))
+        XCTAssertFalse(PersonaPrompt.build(persona: persona, memories: []).contains("Summary of earlier"))
     }
 }

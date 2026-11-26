@@ -58,6 +58,7 @@ struct PersonaEditor: View {
     let persona: Persona?
     let saved: (Persona) -> Void
     @Environment(PersonaListModel.self) private var personaList
+    @Environment(ServerConnection.self) private var connection
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var instructions = ""
@@ -67,6 +68,7 @@ struct PersonaEditor: View {
     @State private var disabled: Set<PersonaCapability> = []
     @State private var saving = false
     @State private var errorMessage: String?
+    @State private var summary: String?
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -91,10 +93,8 @@ struct PersonaEditor: View {
                     .frame(minHeight: 140)
             } header: {
                 Text("Instructions")
-            } footer: {
-                Text("Who is this persona? What does it know, and how should it talk? Leave blank for a general assistant.")
             }
-
+            
             Section("Model") {
                 LabeledContent("Model") {
                     ModelMenu(
@@ -117,11 +117,25 @@ struct PersonaEditor: View {
                 Text("Can Use")
             }
 
+            if let summary, persona != nil {
+                Section {
+                    MarkdownText(summary)
+                        .font(.callout)
+                        .textSelection(.enabled)
+                } header: {
+                    Text("Earlier Conversation")
+                }
+            }
+
             if let errorMessage {
                 Text(errorMessage).font(.callout).foregroundStyle(.red)
             }
         }
         .formStyle(.grouped)
+        .task {
+            guard let persona else { return }
+            summary = try? await connection.api.persona(persona.id).summary
+        }
         .navigationTitle(persona == nil ? "New Persona" : "Edit Persona")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -253,5 +267,44 @@ struct PersonaEditor: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+struct ModelMenu: View {
+    @Environment(ModelCatalog.self) private var catalog
+    let currentProviderID: String
+    let currentModel: String
+    var placeholder = "Model"
+    let select: (_ providerID: String, _ model: String) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(catalog.reachableProviders) { provider in
+                Section(provider.name) {
+                    ForEach(provider.models, id: \.self) { name in
+                        Button {
+                            select(provider.id, name)
+                        } label: {
+                            if provider.id == currentProviderID, name == currentModel {
+                                Label(name, systemImage: "checkmark")
+                            } else {
+                                Text(name)
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(currentModel.isEmpty ? placeholder : currentModel)
+                Image(systemName: "chevron.up.chevron.down")
+                    .imageScale(.small)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
     }
 }

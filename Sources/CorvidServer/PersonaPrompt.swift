@@ -23,11 +23,11 @@ enum PersonaPrompt {
     }
 
     /// The persona's own instructions set who it is; the harness rules after them always apply.
-    static func build(persona: Persona, memories: [MemoryFact], now: Date = Date()) -> String {
+    static func build(persona: Persona, memories: [MemoryFact], summary: String? = nil, now: Date = Date()) -> String {
         let instructions = persona.instructions.isEmpty ? defaultInstructions : persona.instructions
         var rules = [
             "Stay in character as \(persona.name) for the whole conversation.",
-            "This is one long-running conversation with the user. Older messages may have been trimmed, so don't assume you remember everything.",
+            "This is one long-running conversation with the user. Older messages get condensed into a summary, so don't assume you remember every detail.",
             "Use the available tools when they help you answer accurately; never invent tool results.",
         ]
         if persona.allows(.web) {
@@ -52,6 +52,9 @@ enum PersonaPrompt {
         """
         if persona.allows(.memory), !memories.isEmpty {
             prompt += "\nWhat you know about the user:\n" + memories.map { "- \($0.text)" }.joined(separator: "\n") + "\n"
+        }
+        if let summary, !summary.isEmpty {
+            prompt += "\nSummary of earlier parts of this conversation (you no longer see those messages directly):\n\(summary)\n"
         }
         prompt += "\nCurrent date and time: \(formatter.string(from: now))."
         return prompt

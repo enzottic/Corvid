@@ -6,6 +6,12 @@ struct StoredPersona: Codable, Sendable {
     var persona: Persona
     var messages: [LLMMessage]
     var reasoningByMessageIndex: [Int: String]?
+    /// A running summary of `messages[..<summarizedThrough]`, which the model no longer sees directly.
+    var summary: String?
+    var summarizedThrough: Int?
+
+    /// Where the history sent to the model starts.
+    var historyStart: Int { min(summarizedThrough ?? 0, messages.count) }
 }
 
 enum PersonaStoreError: Error, Equatable {
@@ -88,10 +94,27 @@ actor PersonaStore {
         guard var stored = personas[id] else { return nil }
         stored.messages = []
         stored.reasoningByMessageIndex = nil
+        stored.summary = nil
+        stored.summarizedThrough = nil
         stored.persona.preview = nil
         personas[id] = stored
         persist(id)
         return stored.persona
+    }
+
+    /// Saves a new summary covering `messages[..<through]`, unless the conversation
+    /// changed underneath it (cleared, or summarized by someone else) in the meantime.
+    @discardableResult
+    func applySummary(_ summary: String, through: Int, replacing previousThrough: Int, to id: UUID) -> Bool {
+        guard var stored = personas[id],
+              stored.historyStart == previousThrough,
+              through > previousThrough, through <= stored.messages.count
+        else { return false }
+        stored.summary = summary
+        stored.summarizedThrough = through
+        personas[id] = stored
+        persist(id)
+        return true
     }
 
     func delete(_ id: UUID) {
@@ -132,6 +155,9 @@ actor PersonaStore {
     static func preview(of message: LLMMessage) -> String? {
         guard message.role == .user || message.role == .assistant else { return nil }
         let text = message.textContent
+            .replacingOccurrences(of: "(?m)^\\s*(#{1,6}|[-*+]|>|\\d+\\.)\\s+", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "```[A-Za-z0-9_+-]*", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\*\\*|__|[`*]", with: "", options: .regularExpression)
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return nil }

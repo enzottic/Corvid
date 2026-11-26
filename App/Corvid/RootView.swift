@@ -137,7 +137,9 @@ private struct PersonaSidebar: View {
                 rows(others)
             } else {
                 Section("Pinned") { rows(pinned) }
-                Section("Personas") { rows(others) }
+                if !others.isEmpty {
+                    Section("Personas") { rows(others) }
+                }
             }
         }
         .navigationTitle("Personas")

@@ -19,6 +19,19 @@ enum HistoryWindow {
         return Array(messages[start...])
     }
 
+    /// When `messages[start...]` no longer fits `tokenBudget`, returns a later turn start
+    /// to summarize up to, so what remains fills about `keepFraction` of the budget.
+    /// Cutting deeper than strictly needed means a summary runs every so often, not every turn.
+    static func compactionCut(_ messages: [LLMMessage], from start: Int, tokenBudget: Int, keepFraction: Double = 0.75) -> Int? {
+        guard start < messages.count else { return nil }
+        let window = Array(messages[start...])
+        let total = window.reduce(0) { $0 + estimatedTokens($1) }
+        guard total > tokenBudget else { return nil }
+        let kept = fit(window, tokenBudget: Int(Double(tokenBudget) * keepFraction))
+        let cut = messages.count - kept.count
+        return cut > start ? cut : nil
+    }
+
     static func estimatedTokens(_ message: LLMMessage) -> Int {
         let bytes = (try? JSONEncoder().encode(message).count) ?? message.textContent.utf8.count
         return bytes / 4 + 1

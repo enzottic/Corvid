@@ -100,6 +100,7 @@ actor RunManager {
     private let memory: MemoryStore
     private var runs: [UUID: Run] = [:]
     private var activeRunByPersona: [UUID: UUID] = [:]
+    private var summarizing: Set<UUID> = []
 
     init(store: PersonaStore, config: ServerConfig, tools: [AgentTool], memory: MemoryStore) {
         self.store = store
@@ -128,11 +129,13 @@ actor RunManager {
         runs[run.id] = run
         activeRunByPersona[personaID] = run.id
 
-        let history = HistoryWindow.fit(stored.messages, tokenBudget: config.historyTokenBudget)
+        // Older turns live on in the summary; the window is a safety net if summarizing fell behind.
+        let history = HistoryWindow.fit(Array(stored.messages[stored.historyStart...]), tokenBudget: config.historyTokenBudget)
+        let summary = stored.summary
         let loopConfig = AgentLoopConfig(
             provider: ProviderFactory.make(endpoint, model: persona.model, useToolFallback: config.useToolFallback),
             tools: PersonaPrompt.tools(tools, for: persona),
-            buildSystemPrompt: { [memory] in PersonaPrompt.build(persona: persona, memories: await memory.all()) },
+            buildSystemPrompt: { [memory] in PersonaPrompt.build(persona: persona, memories: await memory.all(), summary: summary) },
             confirmationHandler: { [run] toolName, summary in
                 await run.requestApproval(toolName: toolName, summary: summary)
             },
@@ -177,6 +180,7 @@ actor RunManager {
             }
             await run.publish(.done)
             await self.finished(run)
+            await self.summarizeIfNeeded(personaID)
         }
         await run.attach(task)
         return run.id
@@ -205,6 +209,31 @@ actor RunManager {
     private func finished(_ run: Run) {
         if activeRunByPersona[run.personaID] == run.id {
             activeRunByPersona[run.personaID] = nil
+        }
+    }
+
+    /// Folds turns that no longer fit the history budget into the persona's running summary.
+    func summarizeIfNeeded(_ personaID: UUID) async {
+        guard !summarizing.contains(personaID),
+              let stored = await store.get(personaID),
+              let endpoint = config.provider(stored.persona.providerID)
+        else { return }
+        let start = stored.historyStart
+        guard let cut = HistoryWindow.compactionCut(stored.messages, from: start, tokenBudget: config.historyTokenBudget) else { return }
+
+        summarizing.insert(personaID)
+        defer { summarizing.remove(personaID) }
+        let provider = ProviderFactory.make(endpoint, model: stored.persona.model, useToolFallback: false)
+        do {
+            guard let summary = try await ConversationSummarizer.summarize(
+                provider: provider,
+                personaName: stored.persona.name,
+                previous: stored.summary,
+                messages: Array(stored.messages[start..<cut])
+            ) else { return }
+            await store.applySummary(summary, through: cut, replacing: start, to: personaID)
+        } catch {
+            print("WARNING: couldn't summarize older messages for \(stored.persona.name): \(error.localizedDescription)")
         }
     }
 

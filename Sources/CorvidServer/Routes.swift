@@ -88,7 +88,8 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         let detail = PersonaDetail(
             persona: stored.persona,
             items: DisplayMapping.items(from: stored.messages, reasoningByMessageIndex: stored.reasoningByMessageIndex ?? [:]),
-            activeRunID: await runs.activeRunID(forPersona: id)
+            activeRunID: await runs.activeRunID(forPersona: id),
+            summary: stored.summary
         )
         return try jsonResponse(detail)
     }
