@@ -24,6 +24,8 @@ final class ChatViewModel {
     private(set) var isTyping = false
     private(set) var isWaitingLong = false
     private(set) var insertedItemCount = 0
+    /// Flips once the first fetch of the conversation finishes (successfully or not).
+    private(set) var hasLoaded = false
     var errorMessage: String?
 
     var allItems: [DisplayItem] { savedItems + liveItems }
@@ -63,6 +65,7 @@ final class ChatViewModel {
 
     private func performLoad() async {
         guard streamTask == nil, !isRunning else { return }
+        defer { hasLoaded = true }
         do {
             let detail = try await api.persona(personaID)
             // A send may have started while we were fetching; don't clobber it.

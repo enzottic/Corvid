@@ -102,17 +102,17 @@ struct MarkdownText: View {
     private func view(for block: MarkdownBlock) -> some View {
         switch block {
         case .paragraph(let text):
-            Text(Self.inline(text))
+            Text(Self.linked(text))
         case .heading(let text):
-            Text(Self.inline(text)).font(.headline)
+            Text(Self.linked(text)).font(.headline)
         case .listItem(let marker, let text, let depth):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(marker).monospacedDigit()
-                Text(Self.inline(text))
+                Text(Self.linked(text))
             }
             .padding(.leading, CGFloat(depth) * 14)
         case .quote(let text):
-            Text(Self.inline(text))
+            Text(Self.linked(text))
                 .foregroundStyle(.secondary)
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) {
@@ -121,6 +121,11 @@ struct MarkdownText: View {
         case .code(let language, let text):
             CodeBlock(language: language, code: text)
         }
+    }
+
+    /// Inline markdown with bare web addresses turned into links too.
+    static func linked(_ text: String) -> AttributedString {
+        Links.linkify(inline(text))
     }
 
     static func inline(_ text: String) -> AttributedString {

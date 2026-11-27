@@ -52,6 +52,9 @@ struct ChatView: View {
             .animation(.snappy, value: model.showsTypingIndicator)
             .animation(.snappy, value: model.pendingApproval)
         }
+        // Rebuild the scroll view once history arrives. Otherwise it lays out empty, then the
+        // whole history lands at once and the lazy rows stay undrawn until the user scrolls.
+        .id(model.hasLoaded)
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
@@ -114,7 +117,7 @@ struct ChatView: View {
                 .padding(.leading, 16)
                 .padding(.trailing, 8)
                 .padding(.vertical, 11)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
 
             if model.isRunning {
                 composerButton("Stop", systemImage: "stop.fill", action: model.cancelRun)
@@ -198,19 +201,31 @@ private extension View {
 
 struct MessageRow: View {
     let item: DisplayItem
+    @State private var bubbleWidth: CGFloat = 0
+    @State private var columnWidth: CGFloat = 0
 
     var body: some View {
         switch item.kind {
         case .user:
             HStack {
                 Spacer(minLength: 60)
-                Text(item.text)
-                    .bubble(foreground: AnyShapeStyle(.background), background: AnyShapeStyle(.primary))
+                VStack(alignment: .trailing, spacing: 6) {
+                    Text(Links.linkify(AttributedString(item.text)))
+                        .bubble(foreground: AnyShapeStyle(.background), background: AnyShapeStyle(.primary))
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bubbleWidth = $0 }
+                    // The row spans the whole column; start its first card under the bubble's left edge.
+                    LinkPreviewRow(urls: Links.previewable(in: item.text), leadingInset: max(0, columnWidth - bubbleWidth))
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
             }
         case .assistant:
+            let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
             HStack {
-                MarkdownText(item.text.trimmingCharacters(in: .whitespacesAndNewlines))
-                    .bubble(foreground: AnyShapeStyle(.primary), background: AnyShapeStyle(.fill.tertiary))
+                VStack(alignment: .leading, spacing: 6) {
+                    MarkdownText(text)
+                        .bubble(foreground: AnyShapeStyle(.primary), background: AnyShapeStyle(.fill.tertiary))
+                    LinkPreviewRow(urls: Links.previewable(in: text))
+                }
                 Spacer(minLength: 60)
             }
         case .tool:
