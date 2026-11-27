@@ -11,6 +11,8 @@ struct ProviderEndpoint: Sendable, Equatable {
     var name: String
     var baseURL: URL
     var apiKey: String?
+    /// Hosted APIs: unavailable until a key is set, and the key can be set from the app.
+    var requiresAPIKey = false
 }
 
 struct ServerConfig: Sendable {
@@ -24,10 +26,6 @@ struct ServerConfig: Sendable {
     var historyTokenBudget: Int
     var anthropicEffort: String
     var dataDirectory: URL
-
-    func provider(_ id: String) -> ProviderEndpoint? {
-        providers.first { $0.id == id }
-    }
 
     static func fromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) -> ServerConfig {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -49,7 +47,15 @@ struct ServerConfig: Sendable {
                 id: "anthropic",
                 name: "Anthropic",
                 baseURL: URL(string: env["CORVID_ANTHROPIC_URL"] ?? "https://api.anthropic.com")!,
-                apiKey: env["ANTHROPIC_API_KEY"].nonEmpty
+                apiKey: env["ANTHROPIC_API_KEY"].nonEmpty,
+                requiresAPIKey: true
+            ),
+            ProviderEndpoint(
+                id: "openrouter",
+                name: "OpenRouter",
+                baseURL: URL(string: env["CORVID_OPENROUTER_URL"] ?? "https://openrouter.ai/api/v1")!,
+                apiKey: env["OPENROUTER_API_KEY"].nonEmpty,
+                requiresAPIKey: true
             ),
         ]
         return ServerConfig(

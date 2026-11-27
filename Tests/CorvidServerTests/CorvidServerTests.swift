@@ -875,3 +875,52 @@ final class ActivityPhraseTests: XCTestCase {
         XCTAssertTrue(phrase.contains("…"))
     }
 }
+
+final class ProviderKeysTests: XCTestCase {
+    private func endpoints(envKey: String? = nil) -> [ProviderEndpoint] {
+        ServerConfig.fromEnvironment(envKey.map { ["OPENROUTER_API_KEY": $0] } ?? [:]).providers
+    }
+
+    func testSetKeyAppliesNowAndSurvivesRestartOwnerOnly() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let keys = ProviderKeys(endpoints: endpoints(), directory: directory)
+        let before = await keys.endpoint("openrouter")
+        XCTAssertNil(before?.apiKey)
+
+        try await keys.setKey("  sk-or-test \n", for: "openrouter")
+        let now = await keys.endpoint("openrouter")
+        XCTAssertEqual(now?.apiKey, "sk-or-test")
+
+        let file = ProviderKeys.file(for: "openrouter", in: directory)
+        let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        XCTAssertEqual(permissions, 0o600)
+
+        let reloaded = await ProviderKeys(endpoints: endpoints(), directory: directory).endpoint("openrouter")
+        XCTAssertEqual(reloaded?.apiKey, "sk-or-test")
+    }
+
+    func testClearedKeyStaysClearedOverLaunchEnvironment() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let keys = ProviderKeys(endpoints: endpoints(envKey: "from-env"), directory: directory)
+        let initial = await keys.endpoint("openrouter")
+        XCTAssertEqual(initial?.apiKey, "from-env")
+
+        try await keys.setKey(nil, for: "openrouter")
+        let reloaded = await ProviderKeys(endpoints: endpoints(envKey: "from-env"), directory: directory).endpoint("openrouter")
+        XCTAssertNil(reloaded?.apiKey)
+    }
+
+    func testOnlyHostedProvidersTakeKeys() async {
+        let keys = ProviderKeys(endpoints: endpoints(), directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        do {
+            try await keys.setKey("x", for: "ollama")
+            XCTFail("Ollama shouldn't accept a key")
+        } catch ProviderKeys.KeyError.notSettable {
+        } catch { XCTFail("\(error)") }
+        do {
+            try await keys.setKey("x", for: "nope")
+            XCTFail("Unknown provider shouldn't accept a key")
+        } catch ProviderKeys.KeyError.unknownProvider {
+        } catch { XCTFail("\(error)") }
+    }
+}

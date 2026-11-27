@@ -24,7 +24,8 @@ enum ProviderFactory {
     }
 
     static func models(of endpoint: ProviderEndpoint) async -> [String]? {
-        if endpoint.kind == .anthropic, endpoint.apiKey == nil { return nil }
+        // OpenRouter lists models without auth, so it would otherwise look usable with no key.
+        if endpoint.requiresAPIKey, endpoint.apiKey == nil { return nil }
         let provider = make(endpoint, model: "", useToolFallback: false)
         return try? await provider.availableModels().map(\.id)
     }
@@ -42,7 +43,8 @@ enum ProviderFactory {
                         id: endpoint.id,
                         name: endpoint.name,
                         isReachable: models != nil,
-                        models: models ?? []
+                        models: models ?? [],
+                        hasAPIKey: endpoint.requiresAPIKey ? endpoint.apiKey != nil : nil
                     ))
                 }
             }

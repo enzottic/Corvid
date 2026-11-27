@@ -25,7 +25,8 @@ Start at least one model server:
 - **oMLX** (default): start its server from the oMLX app, or run `omlx start`. It listens on `127.0.0.1:8000`.
 - **Ollama**: `brew install ollama && ollama serve`, then `ollama pull qwen3:8b`.
 
-- **Anthropic** (Claude): set `ANTHROPIC_API_KEY`. With the launch agent, run `scripts/corvid anthropic-key` and paste the key when it asks. It's saved to `anthropic-api-key` in the data directory (readable only by you) and the server restarts.
+- **Anthropic** (Claude): add your key in the app under Settings → Anthropic, or run `scripts/corvid anthropic-key` and paste the key when it asks. It's saved to `anthropic-api-key` in the data directory (readable only by you) and the server restarts.
+- **OpenRouter** (hosted, many cheap or free models): add your key in the app under Settings → OpenRouter, or run `scripts/corvid openrouter-key`. Pick a model that supports tool calling (OpenRouter's models page can filter for it), since personas depend on tools. Prompts, file contents and command output go to OpenRouter and the model's host; some free models log them.
 
 Each persona picks its model from any running provider when you create or edit it.
 
@@ -40,13 +41,15 @@ swift run corvid-server
 | `CORVID_HOST` | `127.0.0.1` |
 | `CORVID_PORT` | `8080` |
 | `CORVID_TOKEN` | unset (no auth) |
-| `CORVID_PROVIDER` | `omlx` (or `ollama`) |
+| `CORVID_PROVIDER` | `omlx` (or `ollama`, `anthropic`, `openrouter`) |
 | `CORVID_MODEL` | first model the default provider lists |
 | `CORVID_OMLX_URL` | `http://127.0.0.1:8000/v1` |
 | `OMLX_API_KEY` | unset (only needed if oMLX requires its API key) |
 | `CORVID_OLLAMA_URL` | `http://127.0.0.1:11434/v1` |
 | `ANTHROPIC_API_KEY` | unset (Anthropic shows as unavailable) |
 | `CORVID_ANTHROPIC_URL` | `https://api.anthropic.com` |
+| `OPENROUTER_API_KEY` | unset (OpenRouter shows as unavailable) |
+| `CORVID_OPENROUTER_URL` | `https://openrouter.ai/api/v1` |
 | `CORVID_ANTHROPIC_EFFORT` | `high` (`low`, `medium`, `high`, `xhigh` or `max`; models before 4.6 ignore it) |
 | `CORVID_TOOL_FALLBACK` | `0` (set `1` for models without native tool calling) |
 | `CORVID_HISTORY_TOKENS` | `128000` (older turns are dropped past this) |

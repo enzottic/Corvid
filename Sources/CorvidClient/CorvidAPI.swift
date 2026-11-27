@@ -63,6 +63,17 @@ public final class CorvidAPI: Sendable {
         try await get("api/models")
     }
 
+    /// Saves an API key for a hosted provider on the server. The key is never sent back.
+    public func setProviderKey(_ key: String, for providerID: String) async throws {
+        var req = request("PUT", "api/providers/\(providerID)/key")
+        req.httpBody = try JSONEncoder.corvid.encode(SetProviderKeyRequest(apiKey: key))
+        _ = try await send(req)
+    }
+
+    public func removeProviderKey(for providerID: String) async throws {
+        _ = try await send(request("DELETE", "api/providers/\(providerID)/key"))
+    }
+
     public func listPersonas() async throws -> [Persona] {
         try await get("api/personas")
     }

@@ -19,6 +19,7 @@ struct Services: Sendable {
     let store: PersonaStore
     let runs: RunManager
     let memory: MemoryStore
+    let keys: ProviderKeys
 }
 
 func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
@@ -27,6 +28,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     let runs = services.runs
     let config = services.config
     let memory = services.memory
+    let keys = services.keys
 
     router.get("health") { _, _ in "ok" }
 
@@ -36,12 +38,23 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     }
 
     api.get("models") { _, _ in
-        let providers = await ProviderFactory.listModels(config.providers)
+        let providers = await ProviderFactory.listModels(await keys.all())
         return try jsonResponse(ModelList(
             defaultProviderID: config.defaultProviderID,
             defaultModel: config.defaultModel,
             providers: providers
         ))
+    }
+
+    api.put("providers/:id/key") { request, context in
+        let body = try await request.decode(as: SetProviderKeyRequest.self, context: context)
+        try await setKey(body.apiKey, provider: try context.parameters.require("id"), in: keys)
+        return Response(status: .noContent)
+    }
+
+    api.delete("providers/:id/key") { _, context in
+        try await setKey(nil, provider: try context.parameters.require("id"), in: keys)
+        return Response(status: .noContent)
     }
 
     api.get("memory") { _, _ in
@@ -65,7 +78,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     api.post("personas") { request, context in
         let body = try await request.decode(as: CreatePersonaRequest.self, context: context)
         let providerID = body.providerID ?? config.defaultProviderID
-        guard let endpoint = config.provider(providerID) else {
+        guard let endpoint = await keys.endpoint(providerID) else {
             throw HTTPError(.badRequest, message: "Unknown provider \(providerID).")
         }
         let requestedModel = body.model ?? (providerID == config.defaultProviderID ? config.defaultModel : nil)
@@ -103,7 +116,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
             guard let providerID = changes.providerID, changes.model != nil else {
                 throw HTTPError(.badRequest, message: "Send providerID and model together.")
             }
-            guard config.provider(providerID) != nil else {
+            guard await keys.endpoint(providerID) != nil else {
                 throw HTTPError(.badRequest, message: "Unknown provider \(providerID).")
             }
         }
@@ -188,6 +201,18 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     }
 
     return router
+}
+
+private func setKey(_ key: String?, provider id: String, in keys: ProviderKeys) async throws {
+    do {
+        try await keys.setKey(key, for: id)
+    } catch ProviderKeys.KeyError.unknownProvider {
+        throw HTTPError(.notFound, message: "Unknown provider \(id).")
+    } catch ProviderKeys.KeyError.notSettable {
+        throw HTTPError(.badRequest, message: "This provider doesn't take an API key.")
+    } catch {
+        throw HTTPError(.internalServerError, message: "Couldn't save the key on the server.")
+    }
 }
 
 private func uuidParameter(_ context: BasicRequestContext) throws -> UUID {

@@ -278,41 +278,103 @@ struct PersonaEditor: View {
     }
 }
 
+/// The model button: opens a searchable list, since hosted providers like OpenRouter list hundreds of models.
 struct ModelMenu: View {
-    @Environment(ModelCatalog.self) private var catalog
     let currentProviderID: String
     let currentModel: String
     var placeholder = "Model"
     let select: (_ providerID: String, _ model: String) -> Void
+    @State private var picking = false
 
     var body: some View {
-        Menu {
-            ForEach(catalog.reachableProviders) { provider in
-                Section(provider.name) {
-                    ForEach(provider.models, id: \.self) { name in
-                        Button {
-                            select(provider.id, name)
-                        } label: {
-                            if provider.id == currentProviderID, name == currentModel {
-                                Label(name, systemImage: "checkmark")
-                            } else {
-                                Text(name)
-                            }
-                        }
-                    }
-                }
-            }
-        } label: {
+        Button { picking = true } label: {
             HStack(spacing: 4) {
                 Text(currentModel.isEmpty ? placeholder : currentModel)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 Image(systemName: "chevron.up.chevron.down")
                     .imageScale(.small)
             }
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        .menuIndicator(.hidden)
         .buttonStyle(.plain)
-        .fixedSize()
+        .sheet(isPresented: $picking) {
+            ModelPicker(currentProviderID: currentProviderID, currentModel: currentModel) { providerID, model in
+                select(providerID, model)
+                picking = false
+            }
+        }
+    }
+}
+
+private struct ModelPicker: View {
+    @Environment(ModelCatalog.self) private var catalog
+    @Environment(\.dismiss) private var dismiss
+    let currentProviderID: String
+    let currentModel: String
+    let select: (_ providerID: String, _ model: String) -> Void
+    @State private var query = ""
+
+    /// Each provider with only the models matching every word of the query; a provider's name matches all its models.
+    private var filtered: [ProviderModels] {
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return catalog.reachableProviders }
+        return catalog.reachableProviders.compactMap { provider in
+            var copy = provider
+            copy.models = provider.models.filter { model in
+                let haystack = "\(provider.name) \(model)".lowercased()
+                return words.allSatisfy { haystack.contains($0) }
+            }
+            return copy.models.isEmpty ? nil : copy
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(filtered) { provider in
+                    Section(provider.name) {
+                        ForEach(provider.models, id: \.self) { name in
+                            Button {
+                                select(provider.id, name)
+                            } label: {
+                                HStack {
+                                    Text(name).foregroundStyle(.primary)
+                                    Spacer()
+                                    if provider.id == currentProviderID, name == currentModel {
+                                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .overlay {
+                if filtered.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
+            .searchable(text: $query, prompt: "Search models")
+            .autocorrectionDisabled()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            #endif
+            .navigationTitle("Model")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, minHeight: 480)
+        #endif
     }
 }

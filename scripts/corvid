@@ -6,6 +6,7 @@
 #   scripts/corvid start | stop | restart | status | logs
 #   scripts/corvid token      copy the server token to the clipboard
 #   scripts/corvid anthropic-key  save an Anthropic API key for the server (prompts, input hidden)
+#   scripts/corvid openrouter-key save an OpenRouter API key for the server (prompts, input hidden)
 #   scripts/corvid uninstall  stop and remove the agent (keeps data and token)
 
 set -euo pipefail
@@ -17,6 +18,7 @@ BIN_DIR="$DATA_DIR/bin"
 BIN="$BIN_DIR/corvid-server"
 TOKEN_FILE="$DATA_DIR/server-token"
 ANTHROPIC_KEY_FILE="$DATA_DIR/anthropic-api-key"
+OPENROUTER_KEY_FILE="$DATA_DIR/openrouter-api-key"
 LOG_DIR="$HOME/Library/Logs/Corvid"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN="gui/$(id -u)"
@@ -54,7 +56,7 @@ write_plist() {
   <array>
     <string>/bin/zsh</string>
     <string>-c</string>
-    <string>export CORVID_TOKEN="\$(cat "\$TOKEN_FILE")"; [[ -s "\$ANTHROPIC_KEY_FILE" ]] &amp;&amp; export ANTHROPIC_API_KEY="\$(cat "\$ANTHROPIC_KEY_FILE")"; exec /usr/bin/caffeinate -is "\$BIN"</string>
+    <string>export CORVID_TOKEN="\$(cat "\$TOKEN_FILE")"; [[ -s "\$ANTHROPIC_KEY_FILE" ]] &amp;&amp; export ANTHROPIC_API_KEY="\$(cat "\$ANTHROPIC_KEY_FILE")"; [[ -s "\$OPENROUTER_KEY_FILE" ]] &amp;&amp; export OPENROUTER_API_KEY="\$(cat "\$OPENROUTER_KEY_FILE")"; exec /usr/bin/caffeinate -is "\$BIN"</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -62,6 +64,7 @@ write_plist() {
     <key>CORVID_PORT</key><string>$PORT</string>
     <key>TOKEN_FILE</key><string>$TOKEN_FILE</string>
     <key>ANTHROPIC_KEY_FILE</key><string>$ANTHROPIC_KEY_FILE</string>
+    <key>OPENROUTER_KEY_FILE</key><string>$OPENROUTER_KEY_FILE</string>
     <key>BIN</key><string>$BIN</string>
     <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
@@ -74,6 +77,18 @@ write_plist() {
 </dict>
 </plist>
 EOF
+}
+
+# save_key <label> <file>: prompt for an API key with input hidden, store it owner-only, restart the server.
+save_key() {
+  mkdir -p "$DATA_DIR"
+  local key
+  read -rs "key?$1 API key (input hidden): "; echo
+  [[ -n "$key" ]] || { echo "No key entered; nothing changed." >&2; exit 1; }
+  (umask 077; print -rn -- "$key" > "$2")
+  unset key
+  echo "Saved. Restarting the server so it picks up the key…"
+  write_plist; stop; start; wait_healthy
 }
 
 loaded() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
@@ -131,14 +146,8 @@ case "${1:-}" in
   status)    status ;;
   logs)      tail -n 100 -f "$LOG_DIR/server.log" ;;
   token)     tr -d '[:space:]' < "$TOKEN_FILE" | pbcopy; echo "Token copied to the clipboard." ;;
-  anthropic-key)
-    mkdir -p "$DATA_DIR"
-    read -rs "key?Anthropic API key (input hidden): "; echo
-    [[ -n "$key" ]] || { echo "No key entered; nothing changed." >&2; exit 1; }
-    (umask 077; print -rn -- "$key" > "$ANTHROPIC_KEY_FILE")
-    unset key
-    echo "Saved. Restarting the server so it picks up the key…"
-    write_plist; stop; start; wait_healthy ;;
+  anthropic-key)  save_key Anthropic "$ANTHROPIC_KEY_FILE" ;;
+  openrouter-key) save_key OpenRouter "$OPENROUTER_KEY_FILE" ;;
   uninstall) stop; rm -f "$PLIST"; echo "Removed the launch agent. Data and token are kept in $DATA_DIR." ;;
-  *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

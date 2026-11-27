@@ -96,15 +96,17 @@ enum RunError: Error {
 actor RunManager {
     private let store: PersonaStore
     private let config: ServerConfig
+    private let keys: ProviderKeys
     private let tools: [AgentTool]
     private let memory: MemoryStore
     private var runs: [UUID: Run] = [:]
     private var activeRunByPersona: [UUID: UUID] = [:]
     private var summarizing: Set<UUID> = []
 
-    init(store: PersonaStore, config: ServerConfig, tools: [AgentTool], memory: MemoryStore) {
+    init(store: PersonaStore, config: ServerConfig, keys: ProviderKeys, tools: [AgentTool], memory: MemoryStore) {
         self.store = store
         self.config = config
+        self.keys = keys
         self.tools = tools
         self.memory = memory
     }
@@ -120,7 +122,7 @@ actor RunManager {
     func start(personaID: UUID, text: String) async throws -> UUID {
         guard let stored = await store.get(personaID) else { throw RunError.personaNotFound }
         let persona = stored.persona
-        guard let endpoint = config.provider(persona.providerID) else { throw RunError.unknownProvider(persona.providerID) }
+        guard let endpoint = await keys.endpoint(persona.providerID) else { throw RunError.unknownProvider(persona.providerID) }
         if let existing = activeRunByPersona[personaID] { throw RunError.alreadyRunning(existing) }
 
         pruneFinishedRuns()
@@ -227,7 +229,7 @@ actor RunManager {
     func summarizeIfNeeded(_ personaID: UUID) async {
         guard !summarizing.contains(personaID),
               let stored = await store.get(personaID),
-              let endpoint = config.provider(stored.persona.providerID)
+              let endpoint = await keys.endpoint(stored.persona.providerID)
         else { return }
         let start = stored.historyStart
         guard let cut = HistoryWindow.compactionCut(stored.messages, from: start, tokenBudget: config.historyTokenBudget) else { return }

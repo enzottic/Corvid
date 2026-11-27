@@ -10,7 +10,7 @@ enum AnthropicProviderError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingAPIKey:
-            return "No Anthropic API key. Set ANTHROPIC_API_KEY (or run `scripts/corvid anthropic-key`)."
+            return "No Anthropic API key. Add one in the app under Settings → Anthropic, or run `scripts/corvid anthropic-key`."
         case .invalidHTTPResponse:
             return "Received an invalid response from the Anthropic API."
         case .requestFailed(let statusCode, let message):

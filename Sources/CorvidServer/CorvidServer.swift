@@ -12,9 +12,10 @@ struct CorvidServer {
             CurrentTimeTool(), WebSearchTool(), FetchURLTool(), RememberTool(memory: memory), ForgetTool(memory: memory),
             ListDirectoryTool(), ReadFileTool(), WriteFileTool(), EditFileTool(), RunCommandTool(),
         ]
-        let runs = RunManager(store: store, config: config, tools: tools, memory: memory)
+        let keys = ProviderKeys(endpoints: config.providers, directory: config.dataDirectory)
+        let runs = RunManager(store: store, config: config, keys: keys, tools: tools, memory: memory)
 
-        let router = buildRouter(Services(config: config, store: store, runs: runs, memory: memory))
+        let router = buildRouter(Services(config: config, store: store, runs: runs, memory: memory, keys: keys))
         let app = Application(
             router: router,
             configuration: .init(address: .hostname(config.host, port: config.port), serverName: "Corvid")

@@ -50,15 +50,7 @@ struct SettingsView: View {
             MemorySection()
 
             ForEach(catalog.providers) { provider in
-                Section(provider.name) {
-                    if !provider.isReachable {
-                        Label("Not running", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(provider.models, id: \.self) { name in
-                        Text(name)
-                    }
-                }
+                ProviderSection(provider: provider)
             }
         }
         .formStyle(.grouped)
@@ -102,6 +94,77 @@ struct SettingsView: View {
             status = "Connected. \(count) model(s) available."
         } catch {
             status = error.localizedDescription
+        }
+    }
+}
+
+/// One provider's models, plus a key field for hosted providers. The key is saved on the server, never on this device.
+private struct ProviderSection: View {
+    let provider: ProviderModels
+    @Environment(ServerConnection.self) private var connection
+    @Environment(ModelCatalog.self) private var catalog
+    @State private var keyText = ""
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        Section {
+            if let hasKey = provider.hasAPIKey {
+                if hasKey {
+                    LabeledContent("API key") {
+                        Button("Remove", role: .destructive) { Task { await save(nil) } }
+                            .disabled(saving)
+                    }
+                } else {
+                    SecureField("API key", text: $keyText)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .onSubmit { Task { await save(keyText) } }
+                    Button(saving ? "Saving…" : "Save Key") { Task { await save(keyText) } }
+                        .disabled(saving || keyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if let error {
+                    Text(error).font(.callout).foregroundStyle(.red)
+                }
+            }
+            if !provider.isReachable, provider.hasAPIKey != false {
+                Label(provider.hasAPIKey == nil ? "Not running" : "Not reachable", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            }
+            if provider.models.count > 8 {
+                DisclosureGroup("\(provider.models.count) models") {
+                    ForEach(provider.models, id: \.self) { Text($0) }
+                }
+            } else {
+                ForEach(provider.models, id: \.self) { Text($0) }
+            }
+        } header: {
+            Text(provider.name)
+        } footer: {
+            if provider.hasAPIKey != nil {
+                Text(provider.hasAPIKey == true
+                     ? "A key is saved on the server."
+                     : "Saved on the server running Corvid, not on this device.")
+            }
+        }
+    }
+
+    private func save(_ key: String?) async {
+        saving = true
+        defer { saving = false }
+        do {
+            if let key {
+                try await connection.api.setProviderKey(key, for: provider.id)
+            } else {
+                try await connection.api.removeProviderKey(for: provider.id)
+            }
+            keyText = ""
+            error = nil
+            await catalog.refresh()
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }

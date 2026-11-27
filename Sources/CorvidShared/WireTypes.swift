@@ -251,13 +251,22 @@ public struct ProviderModels: Codable, Sendable, Identifiable, Hashable {
     public var name: String
     public var isReachable: Bool
     public var models: [String]
+    /// Set only for hosted providers whose key can be set from the app: whether the server has one.
+    public var hasAPIKey: Bool?
 
-    public init(id: String, name: String, isReachable: Bool, models: [String]) {
+    public init(id: String, name: String, isReachable: Bool, models: [String], hasAPIKey: Bool? = nil) {
         self.id = id
         self.name = name
         self.isReachable = isReachable
         self.models = models
+        self.hasAPIKey = hasAPIKey
     }
+}
+
+/// Body of `PUT /api/providers/:id/key`.
+public struct SetProviderKeyRequest: Codable, Sendable {
+    public var apiKey: String
+    public init(apiKey: String) { self.apiKey = apiKey }
 }
 
 public struct ModelList: Codable, Sendable {
