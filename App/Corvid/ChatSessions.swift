@@ -8,6 +8,8 @@ import Observation
 final class ChatSessions {
     @ObservationIgnored private var sessionsByPersonaID: [UUID: ChatViewModel] = [:]
     @ObservationIgnored private let connection: ServerConnection
+    /// Called when a persona sets a reminder or schedules a task.
+    @ObservationIgnored var onScheduled: () -> Void = {}
 
     init(connection: ServerConnection) {
         self.connection = connection
@@ -23,7 +25,8 @@ final class ChatSessions {
             personaID: personaID,
             initialPersona: initialPersona,
             api: connection.api,
-            onPersonaChange: onPersonaChange
+            onPersonaChange: onPersonaChange,
+            onScheduled: { [weak self] in self?.onScheduled() }
         )
         sessionsByPersonaID[personaID] = session
         return session
@@ -35,6 +38,13 @@ final class ChatSessions {
 
     func cleared(_ persona: Persona) {
         sessionsByPersonaID[persona.id]?.conversationCleared(persona)
+    }
+
+    /// Picks up messages that arrived while the app wasn't watching, like a scheduled task's reply.
+    func reload(_ personaID: UUID? = nil) {
+        for (id, session) in sessionsByPersonaID where personaID == nil || id == personaID {
+            Task { await session.load() }
+        }
     }
 
     func close(_ personaID: UUID) {

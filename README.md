@@ -89,6 +89,23 @@ macOS keeps Desktop, Documents, Downloads, Mail and other folders private until 
 
 Anyone holding `CORVID_TOKEN` can start runs and approve requests, so use a long token if the server is reachable from other devices.
 
+## Reminders, scheduled tasks and notifications
+
+Personas with **Reminders & tasks** on (it's on by default) can schedule things for you, once or repeating (hourly, daily, weekdays, weekly, monthly):
+
+- **Reminders** (`set_reminder`): "remind me at 5 to call Mom". At that time the message is added to the chat and sent as a notification.
+- **Tasks** (`schedule_task`): "every weekday at 8, give me the Phoenix weather". At that time the persona runs the instructions with its usual tools, and its reply becomes the notification. If a step needs your approval, you get a notification asking for it.
+
+Times are in the Mac's time zone. If the persona is in the middle of a reply when something comes due, it waits until the reply is done. If the server was off at that time, the item runs once when the server starts again, and missed repeats are skipped. You can see, pause and delete scheduled items in Settings → Scheduled, or in a persona's settings. Schedules are saved in `schedules.json` in the data directory.
+
+Notifications go out through Apple Push Notification service (APNs), so they reach your phone even when the app is closed. One-time setup:
+
+1. On developer.apple.com, go to Certificates, Identifiers & Profiles → Keys, create a key with **Apple Push Notifications service (APNs)** turned on, and download the `.p8` file. Note its Key ID and your Team ID (shown under Membership).
+2. On the Mac: `scripts/corvid apns-key ~/Downloads/AuthKey_XXXXXXXXXX.p8`. It asks for the IDs, saves `apns.json` and `apns-key.p8` (readable only by you) in the data directory, and restarts the server.
+3. Run the app from Xcode. With automatic signing, Xcode turns on Push Notifications for the app ID. The app asks for notification permission the first time a persona schedules something, or from Settings → Notifications. Settings also has **Send Test Notification**.
+
+Builds run from Xcode use APNs' sandbox; release builds use production. Without a key, scheduled items still run and show in the chat, but nothing is pushed.
+
 ## Run the app
 
 Open `App/Corvid.xcodeproj`, set your team under Signing, and run on a simulator or your Mac. The default server URL is `http://127.0.0.1:8080`.
@@ -111,6 +128,11 @@ Open `App/Corvid.xcodeproj`, set your team under Signing, and run on a simulator
 | POST | `/api/personas/:id/messages` | start a run, returns `runID` |
 | GET | `/api/runs/:id/events?after=N` | SSE stream, resumable |
 | POST | `/api/runs/:id/cancel` | stop a run |
+| GET | `/api/schedules?persona=:id` | reminders and scheduled tasks |
+| PATCH / DELETE | `/api/schedules/:id` | pause or resume (`isPaused`) / delete |
+| POST | `/api/devices` | register an APNs device token |
+| GET | `/api/notifications` | whether push is set up, and how many devices |
+| POST | `/api/notifications/test` | send a test push |
 
 ## Tests
 

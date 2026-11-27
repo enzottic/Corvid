@@ -13,9 +13,16 @@ struct CorvidServer {
             ListDirectoryTool(), ReadFileTool(), WriteFileTool(), EditFileTool(), RunCommandTool(),
         ]
         let keys = ProviderKeys(endpoints: config.providers, directory: config.dataDirectory)
-        let runs = RunManager(store: store, config: config, keys: keys, tools: tools, memory: memory)
+        let schedules = ScheduleStore(directory: config.dataDirectory)
+        let apns = APNsCredentials.load(from: config.dataDirectory)
+        let notifier = Notifier(directory: config.dataDirectory, credentials: apns)
+        let runs = RunManager(store: store, config: config, keys: keys, tools: tools, memory: memory, schedules: schedules)
+        let scheduler = Scheduler(schedules: schedules, store: store, runs: runs, notifier: notifier)
+        await scheduler.start()
 
-        let router = buildRouter(Services(config: config, store: store, runs: runs, memory: memory, keys: keys))
+        let router = buildRouter(Services(
+            config: config, store: store, runs: runs, memory: memory, keys: keys, schedules: schedules, notifier: notifier
+        ))
         let app = Application(
             router: router,
             configuration: .init(address: .hostname(config.host, port: config.port), serverName: "Corvid")
@@ -27,6 +34,7 @@ struct CorvidServer {
           providers: \(config.providers.map { "\($0.id) \($0.baseURL.absoluteString)" }.joined(separator: ", "))
           default:   \(config.defaultProviderID)\(config.defaultModel.map { " / \($0)" } ?? "")
           data:      \(config.dataDirectory.path)
+          push:      \(apns.map { "APNs key \($0.keyID) for \($0.topic)" } ?? "off (run scripts/corvid apns-key to set up)")
           auth:      \(config.token == nil ? "OFF (set CORVID_TOKEN before exposing beyond localhost)" : "bearer token")
         """)
         if config.token == nil, config.host != "127.0.0.1", config.host != "localhost" {

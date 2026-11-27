@@ -14,6 +14,7 @@ final class ChatViewModel {
     let personaID: UUID
     private let api: CorvidAPI
     private let onPersonaChange: (Persona) -> Void
+    private let onScheduled: () -> Void
 
     private(set) var savedItems: [DisplayItem] = []
     private(set) var liveItems: [DisplayItem] = []
@@ -49,11 +50,13 @@ final class ChatViewModel {
         personaID: UUID,
         initialPersona: Persona? = nil,
         api: CorvidAPI,
-        onPersonaChange: @escaping (Persona) -> Void
+        onPersonaChange: @escaping (Persona) -> Void,
+        onScheduled: @escaping () -> Void = {}
     ) {
         self.personaID = personaID
         self.api = api
         self.onPersonaChange = onPersonaChange
+        self.onScheduled = onScheduled
         if let initialPersona { apply(initialPersona) }
     }
 
@@ -164,6 +167,7 @@ final class ChatViewModel {
             }
             runningToolID = nil
             if isError { activity = nil }
+            if !isError, name == "set_reminder" || name == "schedule_task" { onScheduled() }
         case .approvalRequested(let id, let toolName, let summary):
             flush()
             deliverReply()

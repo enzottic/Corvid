@@ -118,6 +118,10 @@ struct PersonaEditor: View {
                 Text("Can Use")
             }
 
+            if let persona {
+                ScheduleSection(personaID: persona.id)
+            }
+
             if let summary, persona != nil {
                 Section {
                     MarkdownText(summary)

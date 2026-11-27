@@ -20,6 +20,8 @@ struct Services: Sendable {
     let runs: RunManager
     let memory: MemoryStore
     let keys: ProviderKeys
+    let schedules: ScheduleStore
+    let notifier: Notifier
 }
 
 func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
@@ -29,6 +31,8 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     let config = services.config
     let memory = services.memory
     let keys = services.keys
+    let schedules = services.schedules
+    let notifier = services.notifier
 
     router.get("health") { _, _ in "ok" }
 
@@ -68,6 +72,45 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
 
     api.delete("memory/:id") { _, context in
         guard await memory.forget(id: try uuidParameter(context)) else { throw HTTPError(.notFound) }
+        return Response(status: .noContent)
+    }
+
+    api.get("schedules") { request, _ in
+        let persona = request.uri.queryParameters.get("persona").flatMap { UUID(uuidString: String($0)) }
+        return try jsonResponse(await schedules.all(persona: persona))
+    }
+
+    api.patch("schedules/:id") { request, context in
+        let id = try uuidParameter(context)
+        let changes = try await request.decode(as: UpdateScheduleRequest.self, context: context)
+        var item = await schedules.get(id)
+        if let paused = changes.isPaused { item = await schedules.setPaused(paused, for: id) }
+        guard let item else { throw HTTPError(.notFound) }
+        return try jsonResponse(item)
+    }
+
+    api.delete("schedules/:id") { _, context in
+        guard await schedules.delete(try uuidParameter(context)) != nil else { throw HTTPError(.notFound) }
+        return Response(status: .noContent)
+    }
+
+    api.get("notifications") { _, _ in
+        try jsonResponse(await notifier.status)
+    }
+
+    api.post("notifications/test") { _, _ in
+        let delivered = await notifier.send(PushMessage(title: "Corvid", body: "Notifications are working."))
+        return try jsonResponse(["delivered": delivered])
+    }
+
+    api.post("devices") { request, context in
+        let body = try await request.decode(as: RegisterDeviceRequest.self, context: context)
+        guard await notifier.register(body) else { throw HTTPError(.badRequest, message: "Invalid device token.") }
+        return Response(status: .noContent)
+    }
+
+    api.delete("devices/:token") { _, context in
+        await notifier.unregister(token: try context.parameters.require("token"))
         return Response(status: .noContent)
     }
 
@@ -142,6 +185,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
             await runs.cancel(runID: runID)
         }
         await store.delete(id)
+        await schedules.deleteAll(persona: id)
         return Response(status: .noContent)
     }
 
@@ -155,7 +199,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
             return try jsonResponse(StartRunResponse(runID: runID), status: .accepted)
         } catch RunError.personaNotFound {
             throw HTTPError(.notFound)
-        } catch RunError.alreadyRunning {
+        } catch RunError.alreadyRunning, RunError.busy {
             throw HTTPError(.conflict, message: "This persona is already replying.")
         } catch RunError.unknownProvider(let id) {
             throw HTTPError(.badRequest, message: "Unknown provider \(id).")

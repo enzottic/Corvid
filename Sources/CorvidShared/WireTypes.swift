@@ -17,6 +17,7 @@ public enum PersonaCapability: String, Codable, Sendable, CaseIterable, Identifi
     case clock
     case web
     case memory
+    case schedule
     case computer
 
     public var id: String { rawValue }
@@ -29,6 +30,7 @@ public enum PersonaCapability: String, Codable, Sendable, CaseIterable, Identifi
         case .clock: return "Clock"
         case .web: return "Web search"
         case .memory: return "Memory"
+        case .schedule: return "Reminders & tasks"
         case .computer: return "Computer"
         }
     }
@@ -38,6 +40,7 @@ public enum PersonaCapability: String, Codable, Sendable, CaseIterable, Identifi
         case .clock: return "Check the current date and time."
         case .web: return "Search the web and read pages."
         case .memory: return "See and save what Corvid knows about you."
+        case .schedule: return "Set reminders and scheduled tasks that notify you."
         case .computer: return "Read files on your Mac. Edits, new files and commands wait for your OK."
         }
     }
@@ -176,6 +179,8 @@ public struct DisplayItem: Codable, Sendable, Identifiable, Hashable {
         case assistant
         case tool
         case reasoning
+        /// A scheduled reminder or task coming due, shown as a small note rather than a bubble.
+        case scheduled
     }
 
     public var id: String
@@ -316,5 +321,108 @@ public extension JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return decoder
+    }
+}
+
+// MARK: - Scheduling
+
+/// How often a scheduled item repeats. Each occurrence keeps the first one's wall-clock time.
+public enum RepeatFrequency: String, Codable, Sendable, CaseIterable {
+    case hourly
+    case daily
+    case weekdays
+    case weekly
+    case monthly
+
+    public var label: String {
+        switch self {
+        case .hourly: return "Every hour"
+        case .daily: return "Every day"
+        case .weekdays: return "Every weekday"
+        case .weekly: return "Every week"
+        case .monthly: return "Every month"
+        }
+    }
+}
+
+public struct ScheduledItem: Codable, Sendable, Identifiable, Hashable {
+    public enum Kind: String, Codable, Sendable {
+        /// Sends `message` as-is when it comes due.
+        case reminder
+        /// Runs the persona with `message` as its instructions, then notifies with the reply.
+        case task
+    }
+
+    public var id: UUID
+    public var personaID: UUID
+    public var kind: Kind
+    public var title: String
+    public var message: String
+    /// The first occurrence; repeats are counted from it.
+    public var startsAt: Date
+    public var repeats: RepeatFrequency?
+    /// `nil` once a one-time item has run.
+    public var nextRunAt: Date?
+    public var isPaused: Bool
+    public var createdAt: Date
+    public var lastRunAt: Date?
+    /// The last run's outcome: the reply preview, or why it failed.
+    public var lastResult: String?
+
+    public init(
+        id: UUID = UUID(), personaID: UUID, kind: Kind, title: String, message: String,
+        startsAt: Date, repeats: RepeatFrequency? = nil, nextRunAt: Date? = nil, isPaused: Bool = false,
+        createdAt: Date = Date(), lastRunAt: Date? = nil, lastResult: String? = nil
+    ) {
+        self.id = id
+        self.personaID = personaID
+        self.kind = kind
+        self.title = title
+        self.message = message
+        self.startsAt = startsAt
+        self.repeats = repeats
+        self.nextRunAt = nextRunAt ?? startsAt
+        self.isPaused = isPaused
+        self.createdAt = createdAt
+        self.lastRunAt = lastRunAt
+        self.lastResult = lastResult
+    }
+
+    public var isFinished: Bool { nextRunAt == nil }
+}
+
+/// Body of `PATCH /api/schedules/:id`.
+public struct UpdateScheduleRequest: Codable, Sendable {
+    public var isPaused: Bool?
+    public init(isPaused: Bool? = nil) { self.isPaused = isPaused }
+}
+
+/// Body of `POST /api/devices`: where to send push notifications.
+public struct RegisterDeviceRequest: Codable, Sendable {
+    public enum Environment: String, Codable, Sendable {
+        case sandbox
+        case production
+    }
+
+    /// The APNs device token, hex encoded.
+    public var token: String
+    public var environment: Environment
+    public var name: String?
+
+    public init(token: String, environment: Environment, name: String? = nil) {
+        self.token = token
+        self.environment = environment
+        self.name = name
+    }
+}
+
+public struct NotificationStatus: Codable, Sendable {
+    /// The server has an APNs key and can send pushes.
+    public var isConfigured: Bool
+    public var deviceCount: Int
+
+    public init(isConfigured: Bool, deviceCount: Int) {
+        self.isConfigured = isConfigured
+        self.deviceCount = deviceCount
     }
 }

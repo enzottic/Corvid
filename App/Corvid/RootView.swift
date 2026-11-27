@@ -19,10 +19,12 @@ struct RootView: View {
     @Environment(PersonaListModel.self) private var personaList
     @Environment(ModelCatalog.self) private var catalog
     @Environment(ChatSessions.self) private var sessions
+    @Environment(NotificationManager.self) private var notifications
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedPersonaID: UUID?
     @State private var showingSettings = false
     @State private var editor: EditorTarget?
+    @State private var loadedSettings: CorvidConnection?
 
     var body: some View {
         NavigationSplitView {
@@ -75,12 +77,30 @@ struct RootView: View {
             }
         }
         .task(id: connection.settings) {
-            sessions.closeAll()
-            selectedPersonaID = nil
+            // Switching servers drops chats from the old one; the first load keeps a persona a tapped notification opened.
+            if let loadedSettings, loadedSettings != connection.settings {
+                sessions.closeAll()
+                selectedPersonaID = nil
+            }
+            loadedSettings = connection.settings
             await refresh()
+            await notifications.refresh()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await refresh() } }
+            if phase == .active {
+                sessions.reload()
+                Task { await refresh() }
+            }
+        }
+        .onChange(of: notifications.arrivals?.count) {
+            guard let id = notifications.arrivals?.personaID else { return }
+            sessions.reload(id)
+            Task { await personaList.refresh() }
+        }
+        .onChange(of: notifications.personaToOpen, initial: true) { _, id in
+            guard let id else { return }
+            selectedPersonaID = id
+            notifications.personaToOpen = nil
         }
     }
 

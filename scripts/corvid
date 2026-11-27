@@ -7,6 +7,7 @@
 #   scripts/corvid token      copy the server token to the clipboard
 #   scripts/corvid anthropic-key  save an Anthropic API key for the server (prompts, input hidden)
 #   scripts/corvid openrouter-key save an OpenRouter API key for the server (prompts, input hidden)
+#   scripts/corvid apns-key <AuthKey_XXXX.p8>  set up push notifications with an APNs key from developer.apple.com
 #   scripts/corvid uninstall  stop and remove the agent (keeps data and token)
 
 set -euo pipefail
@@ -91,6 +92,24 @@ save_key() {
   write_plist; stop; start; wait_healthy
 }
 
+# save_apns_key <path to .p8>: copy the APNs auth key into the data dir, ask for its IDs, restart the server.
+save_apns_key() {
+  local src="${1:-}"
+  [[ -f "$src" ]] || { echo "Usage: scripts/corvid apns-key <path to AuthKey_XXXXXXXXXX.p8>" >&2; exit 1; }
+  grep -q "BEGIN PRIVATE KEY" "$src" || { echo "$src doesn't look like an APNs .p8 key." >&2; exit 1; }
+  local guess="${${src:t:r}#AuthKey_}" key_id team_id topic
+  read -r "key_id?Key ID [$guess]: "; key_id="${key_id:-$guess}"
+  read -r "team_id?Team ID (developer.apple.com → Membership): "
+  read -r "topic?App bundle ID [me.enzottic.corvid]: "; topic="${topic:-me.enzottic.corvid}"
+  [[ -n "$key_id" && -n "$team_id" ]] || { echo "Key ID and Team ID are both needed; nothing changed." >&2; exit 1; }
+  mkdir -p "$DATA_DIR"
+  (umask 077; cp "$src" "$DATA_DIR/apns-key.p8"
+   printf '{"keyID":"%s","teamID":"%s","topic":"%s"}\n' "$key_id" "$team_id" "$topic" > "$DATA_DIR/apns.json")
+  chmod 600 "$DATA_DIR/apns-key.p8" "$DATA_DIR/apns.json"
+  echo "Saved. Restarting the server so it picks up the key…"
+  start; wait_healthy
+}
+
 loaded() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
 
 start() {
@@ -148,6 +167,7 @@ case "${1:-}" in
   token)     tr -d '[:space:]' < "$TOKEN_FILE" | pbcopy; echo "Token copied to the clipboard." ;;
   anthropic-key)  save_key Anthropic "$ANTHROPIC_KEY_FILE" ;;
   openrouter-key) save_key OpenRouter "$OPENROUTER_KEY_FILE" ;;
+  apns-key)  save_apns_key "${2:-}" ;;
   uninstall) stop; rm -f "$PLIST"; echo "Removed the launch agent. Data and token are kept in $DATA_DIR." ;;
-  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

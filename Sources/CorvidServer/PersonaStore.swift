@@ -158,7 +158,7 @@ actor PersonaStore {
 
     static func preview(of message: LLMMessage) -> String? {
         guard message.role == .user || message.role == .assistant else { return nil }
-        let text = message.textContent
+        let text = (ScheduledNote.label(message.textContent) ?? message.textContent)
             .replacingOccurrences(of: "(?m)^\\s*(#{1,6}|[-*+]|>|\\d+\\.)\\s+", with: "", options: .regularExpression)
             .replacingOccurrences(of: "```[A-Za-z0-9_+-]*", with: " ", options: .regularExpression)
             .replacingOccurrences(of: "\\*\\*|__|[`*]", with: "", options: .regularExpression)

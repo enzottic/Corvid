@@ -28,7 +28,11 @@ enum DisplayMapping {
                 let text = message.textContent
                 if !text.isEmpty {
                     finishTurn()
-                    items.append(DisplayItem(id: "\(messageIndex)", kind: .user, text: text))
+                    if let label = ScheduledNote.label(text) {
+                        items.append(DisplayItem(id: "\(messageIndex)", kind: .scheduled, text: label))
+                    } else {
+                        items.append(DisplayItem(id: "\(messageIndex)", kind: .user, text: text))
+                    }
                 }
             case .assistant:
                 if let reasoning = reasoningByMessageIndex[messageIndex]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -120,6 +124,14 @@ extension DisplayMapping {
             return ("Saving to memory", nil)
         case "forget":
             return ("Updating memory", nil)
+        case "set_reminder":
+            return ("Setting a reminder", nil)
+        case "schedule_task":
+            return (string("title").map { "Scheduling \(clip($0))" } ?? "Scheduling a task", nil)
+        case "list_scheduled":
+            return ("Checking what's scheduled", nil)
+        case "cancel_scheduled":
+            return ("Cancelling a scheduled item", nil)
         case "list_directory":
             guard let folder = fileName("path").map({ clip($0) }) else { return ("Looking through files", nil) }
             return ("Looking in \(folder)", "Going through \(folder)")

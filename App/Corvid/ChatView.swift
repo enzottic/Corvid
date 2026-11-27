@@ -243,6 +243,12 @@ struct MessageRow: View {
             ToolStepRow(step: item, isRunning: false)
         case .reasoning:
             ReasoningText(text: item.text)
+        case .scheduled:
+            Label(item.text, systemImage: "clock")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
         }
     }
 }

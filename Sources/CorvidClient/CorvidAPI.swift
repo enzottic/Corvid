@@ -114,6 +114,40 @@ public final class CorvidAPI: Sendable {
         _ = try await send(request("DELETE", "api/memory"))
     }
 
+    /// Reminders and scheduled tasks, for one persona or all of them.
+    public func schedules(persona: UUID? = nil) async throws -> [ScheduledItem] {
+        let query = persona.map { [URLQueryItem(name: "persona", value: $0.uuidString)] } ?? []
+        return try await decode(send(request("GET", "api/schedules", query: query)))
+    }
+
+    public func updateSchedule(_ id: UUID, _ changes: UpdateScheduleRequest) async throws -> ScheduledItem {
+        var req = request("PATCH", "api/schedules/\(id.uuidString)")
+        req.httpBody = try JSONEncoder.corvid.encode(changes)
+        return try await decode(send(req))
+    }
+
+    public func deleteSchedule(_ id: UUID) async throws {
+        _ = try await send(request("DELETE", "api/schedules/\(id.uuidString)"))
+    }
+
+    /// Tells the server where to send push notifications for this device.
+    public func registerDevice(_ body: RegisterDeviceRequest) async throws {
+        var req = request("POST", "api/devices")
+        req.httpBody = try JSONEncoder.corvid.encode(body)
+        _ = try await send(req)
+    }
+
+    public func notificationStatus() async throws -> NotificationStatus {
+        try await get("api/notifications")
+    }
+
+    /// Sends a test push to every registered device. Returns how many accepted it.
+    public func sendTestNotification() async throws -> Int {
+        struct Result: Decodable { let delivered: Int }
+        let result: Result = try await decode(send(request("POST", "api/notifications/test")))
+        return result.delivered
+    }
+
     public func sendMessage(_ text: String, to personaID: UUID) async throws -> UUID {
         var req = request("POST", "api/personas/\(personaID.uuidString)/messages")
         req.httpBody = try JSONEncoder.corvid.encode(SendMessageRequest(text: text))

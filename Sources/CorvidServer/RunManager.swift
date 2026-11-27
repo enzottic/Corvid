@@ -90,6 +90,7 @@ actor Run {
 enum RunError: Error {
     case personaNotFound
     case alreadyRunning(UUID)
+    case busy
     case unknownProvider(String)
 }
 
@@ -99,16 +100,20 @@ actor RunManager {
     private let keys: ProviderKeys
     private let tools: [AgentTool]
     private let memory: MemoryStore
+    private let schedules: ScheduleStore
     private var runs: [UUID: Run] = [:]
     private var activeRunByPersona: [UUID: UUID] = [:]
     private var summarizing: Set<UUID> = []
+    /// Personas whose conversation is being written outside a run.
+    private var heldPersonas: Set<UUID> = []
 
-    init(store: PersonaStore, config: ServerConfig, keys: ProviderKeys, tools: [AgentTool], memory: MemoryStore) {
+    init(store: PersonaStore, config: ServerConfig, keys: ProviderKeys, tools: [AgentTool], memory: MemoryStore, schedules: ScheduleStore) {
         self.store = store
         self.config = config
         self.keys = keys
         self.tools = tools
         self.memory = memory
+        self.schedules = schedules
     }
 
     func run(_ id: UUID) -> Run? {
@@ -124,6 +129,7 @@ actor RunManager {
         let persona = stored.persona
         guard let endpoint = await keys.endpoint(persona.providerID) else { throw RunError.unknownProvider(persona.providerID) }
         if let existing = activeRunByPersona[personaID] { throw RunError.alreadyRunning(existing) }
+        if heldPersonas.contains(personaID) { throw RunError.busy }
 
         pruneFinishedRuns()
 
@@ -137,7 +143,7 @@ actor RunManager {
         let summary = stored.summary
         let loopConfig = AgentLoopConfig(
             provider: ProviderFactory.make(endpoint, model: persona.model, useToolFallback: config.useToolFallback, effort: config.anthropicEffort),
-            tools: PersonaPrompt.tools(tools, for: persona),
+            tools: PersonaPrompt.tools(tools + ScheduleTools.make(schedules: schedules, personaID: personaID), for: persona),
             buildSystemPrompt: { [memory] in PersonaPrompt.build(persona: persona, memories: await memory.all(), summary: summary) },
             confirmationHandler: { [run] toolName, summary in
                 await run.requestApproval(toolName: toolName, summary: summary)
@@ -197,6 +203,17 @@ actor RunManager {
         }
         await run.attach(task)
         return run.id
+    }
+
+    /// Adds a note and a fixed reply to the conversation without calling the model, as one turn.
+    /// Holds the persona like a run does, so a message the user sends meanwhile can't land in between.
+    func deliverNote(personaID: UUID, note: String, reply: String) async throws {
+        if let existing = activeRunByPersona[personaID] { throw RunError.alreadyRunning(existing) }
+        guard heldPersonas.insert(personaID).inserted else { throw RunError.busy }
+        defer { heldPersonas.remove(personaID) }
+        guard await store.get(personaID) != nil else { throw RunError.personaNotFound }
+        await store.append(.text(role: .user, note), to: personaID)
+        await store.append(.text(role: .assistant, reply), to: personaID)
     }
 
     static func message(for error: Error, provider: ProviderEndpoint) -> String {

@@ -8,6 +8,7 @@ enum PreferenceKey {
 struct SettingsView: View {
     @Environment(ServerConnection.self) private var connection
     @Environment(ModelCatalog.self) private var catalog
+    @Environment(PersonaListModel.self) private var personaList
     @Environment(\.dismiss) private var dismiss
     @State private var urlText = ""
     @State private var token = ""
@@ -46,6 +47,10 @@ struct SettingsView: View {
             } footer: {
                 Text("Shows the model's reasoning and tool steps above each reply.")
             }
+
+            NotificationSection()
+
+            ScheduleSection(personaName: { personaList.persona($0)?.name })
 
             MemorySection()
 
