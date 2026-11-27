@@ -190,10 +190,12 @@ public struct DisplayItem: Codable, Sendable, Identifiable, Hashable {
     public var isError: Bool
     /// Web pages behind an assistant reply, set on the last reply of a turn that searched the web.
     public var sources: [WebSource]?
+    /// Images the user attached to this message, as refs for `CorvidAPI.image(_:of:)`.
+    public var images: [String]?
 
     public init(
         id: String = UUID().uuidString, kind: Kind, text: String, toolName: String? = nil,
-        isError: Bool = false, sources: [WebSource]? = nil
+        isError: Bool = false, sources: [WebSource]? = nil, images: [String]? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -201,6 +203,7 @@ public struct DisplayItem: Codable, Sendable, Identifiable, Hashable {
         self.toolName = toolName
         self.isError = isError
         self.sources = sources
+        self.images = images
     }
 }
 
@@ -238,7 +241,23 @@ public struct PersonaDetail: Codable, Sendable {
 
 public struct SendMessageRequest: Codable, Sendable {
     public var text: String
-    public init(text: String) { self.text = text }
+    public var images: [ImageUpload]?
+    public init(text: String, images: [ImageUpload]? = nil) {
+        self.text = text
+        self.images = images
+    }
+}
+
+/// An image attached to a message. `data` travels as base64 in JSON.
+public struct ImageUpload: Codable, Sendable, Equatable {
+    public var mediaType: String
+    public var data: Data
+    public init(mediaType: String, data: Data) {
+        self.mediaType = mediaType
+        self.data = data
+    }
+
+    public static let maxPerMessage = 4
 }
 
 public struct ApprovalDecision: Codable, Sendable {

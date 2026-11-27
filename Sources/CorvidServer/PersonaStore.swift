@@ -164,7 +164,10 @@ actor PersonaStore {
             .replacingOccurrences(of: "\\*\\*|__|[`*]", with: "", options: .regularExpression)
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return nil }
+        guard !text.isEmpty else {
+            let count = message.images.count
+            return count == 0 ? nil : count == 1 ? "Sent a photo" : "Sent \(count) photos"
+        }
         return text.count > 120 ? String(text.prefix(120)) + "…" : text
     }
 }

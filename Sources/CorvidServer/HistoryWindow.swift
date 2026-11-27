@@ -50,9 +50,15 @@ enum HistoryWindow {
         return result
     }
 
+    /// Roughly what one attached image costs a vision model.
+    static let tokensPerImage = 1_600
+
     static func estimatedTokens(_ message: LLMMessage) -> Int {
-        let bytes = (try? JSONEncoder().encode(message).count) ?? message.textContent.utf8.count
-        return bytes / 4 + 1
+        // Image bytes don't reach the model as text, so count them at a flat rate instead.
+        var withoutImages = message
+        withoutImages.contentBlocks.removeAll { if case .image = $0 { return true } else { return false } }
+        let bytes = (try? JSONEncoder().encode(withoutImages).count) ?? message.textContent.utf8.count
+        return bytes / 4 + 1 + message.images.count * tokensPerImage
     }
 
     private static func isTurnStart(_ message: LLMMessage) -> Bool {

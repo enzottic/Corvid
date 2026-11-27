@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import CorvidClient
 import Observation
@@ -45,6 +46,8 @@ final class ChatViewModel {
     private var flushTask: Task<Void, Never>?
     private var liveCounter = 0
     private var loadTask: Task<Void, Never>?
+    /// Decoded message images by ref. Images just sent are stored under local refs.
+    private var imageCache: [String: CGImage] = [:]
 
     init(
         personaID: UUID,
@@ -92,16 +95,21 @@ final class ChatViewModel {
         } catch {}
     }
 
-    func send(_ text: String) {
+    func send(_ text: String, images: [ComposerImage] = []) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isRunning else { return }
+        guard !text.isEmpty || !images.isEmpty, !isRunning else { return }
         errorMessage = nil
-        savedItems.append(DisplayItem(id: nextLiveID(), kind: .user, text: text))
+        let refs = images.map { image in
+            let ref = "local-\(image.id.uuidString)"
+            imageCache[ref] = image.preview
+            return ref
+        }
+        savedItems.append(DisplayItem(id: nextLiveID(), kind: .user, text: text, images: refs.isEmpty ? nil : refs))
         insertedItemCount += 1
         isRunning = true
         Task {
             do {
-                let runID = try await api.sendMessage(text, to: personaID)
+                let runID = try await api.sendMessage(text, images: images.map(\.upload), to: personaID)
                 follow(runID: runID)
             } catch {
                 errorMessage = error.localizedDescription
@@ -237,6 +245,15 @@ final class ChatViewModel {
         streamTask = nil
     }
 
+    /// The image behind a `DisplayItem.images` ref, fetched once and then kept.
+    func image(_ ref: String) async -> CGImage? {
+        if let cached = imageCache[ref] { return cached }
+        guard !ref.hasPrefix("local-"), let data = try? await api.image(ref, of: personaID),
+              let image = ImagePrep.decode(data) else { return nil }
+        imageCache[ref] = image
+        return image
+    }
+
     func stopListening() {
         streamTask?.cancel()
     }
@@ -267,6 +284,10 @@ final class ChatViewModel {
         for index in result.indices {
             guard index < onScreen.count, onScreen[index].kind == result[index].kind else { break }
             result[index].id = onScreen[index].id
+            // Keep showing images already decoded on screen instead of fetching them again.
+            if let shown = onScreen[index].images, shown.count == result[index].images?.count {
+                result[index].images = shown
+            }
         }
         // Mixing old and new IDs must not produce duplicates; if it would, take the server's.
         return Set(result.map(\.id)).count == result.count ? result : fetched

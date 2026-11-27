@@ -148,11 +148,16 @@ public final class CorvidAPI: Sendable {
         return result.delivered
     }
 
-    public func sendMessage(_ text: String, to personaID: UUID) async throws -> UUID {
+    public func sendMessage(_ text: String, images: [ImageUpload] = [], to personaID: UUID) async throws -> UUID {
         var req = request("POST", "api/personas/\(personaID.uuidString)/messages")
-        req.httpBody = try JSONEncoder.corvid.encode(SendMessageRequest(text: text))
+        req.httpBody = try JSONEncoder.corvid.encode(SendMessageRequest(text: text, images: images.isEmpty ? nil : images))
         let response: StartRunResponse = try await decode(send(req))
         return response.runID
+    }
+
+    /// The bytes of an image attached to a message, by its `DisplayItem.images` ref.
+    public func image(_ ref: String, of personaID: UUID) async throws -> Data {
+        try await send(request("GET", "api/personas/\(personaID.uuidString)/images/\(ref)"))
     }
 
     public func respondToApproval(_ approvalID: UUID, in runID: UUID, approved: Bool) async throws {

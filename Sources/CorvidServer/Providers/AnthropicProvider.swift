@@ -177,8 +177,17 @@ final actor AnthropicProvider: LLMProvider {
                 continue
             case .user:
                 let blocks: [[String: Any]] = message.contentBlocks.compactMap {
-                    guard case .text(let text) = $0, !text.isEmpty else { return nil }
-                    return ["type": "text", "text": text]
+                    switch $0 {
+                    case .text(let text) where !text.isEmpty:
+                        return ["type": "text", "text": text]
+                    case .image(let mediaType, let data):
+                        return [
+                            "type": "image",
+                            "source": ["type": "base64", "media_type": mediaType, "data": data.base64EncodedString()],
+                        ]
+                    default:
+                        return nil
+                    }
                 }
                 if !blocks.isEmpty { append(role: "user", blocks, to: &output) }
             case .assistant:

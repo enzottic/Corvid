@@ -150,6 +150,18 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         return try jsonResponse(detail)
     }
 
+    api.get("personas/:id/images/:ref") { _, context in
+        let id = try uuidParameter(context)
+        guard let stored = await store.get(id) else { throw HTTPError(.notFound) }
+        guard let ref = context.parameters.get("ref"),
+              let image = DisplayMapping.image(ref, in: stored.messages) else { throw HTTPError(.notFound) }
+        return Response(
+            status: .ok,
+            headers: [.contentType: image.mediaType, .cacheControl: "private, max-age=31536000, immutable"],
+            body: ResponseBody(byteBuffer: ByteBuffer(bytes: image.data))
+        )
+    }
+
     api.patch("personas/:id") { request, context in
         let id = try uuidParameter(context)
         let changes = try await request.decode(as: UpdatePersonaRequest.self, context: context)
@@ -191,11 +203,20 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
 
     api.post("personas/:id/messages") { request, context in
         let id = try uuidParameter(context)
-        let body = try await request.decode(as: SendMessageRequest.self, context: context)
+        // Images make bodies far bigger than the default 2 MB limit.
+        let buffer = try await request.body.collect(upTo: 40 * 1024 * 1024)
+        let body = try JSONDecoder.corvid.decode(SendMessageRequest.self, from: Data(buffer: buffer))
         let text = body.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw HTTPError(.badRequest, message: "Message is empty.") }
+        let images = body.images ?? []
+        guard !text.isEmpty || !images.isEmpty else { throw HTTPError(.badRequest, message: "Message is empty.") }
+        guard images.count <= ImageUpload.maxPerMessage else {
+            throw HTTPError(.badRequest, message: "Attach up to \(ImageUpload.maxPerMessage) images at a time.")
+        }
+        guard images.allSatisfy({ DisplayMapping.imageTypes.contains($0.mediaType) }) else {
+            throw HTTPError(.badRequest, message: "Images must be JPEG, PNG, GIF or WebP.")
+        }
         do {
-            let runID = try await runs.start(personaID: id, text: text)
+            let runID = try await runs.start(personaID: id, text: text, images: images)
             return try jsonResponse(StartRunResponse(runID: runID), status: .accepted)
         } catch RunError.personaNotFound {
             throw HTTPError(.notFound)

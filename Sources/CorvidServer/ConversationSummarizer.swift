@@ -45,6 +45,8 @@ enum ConversationSummarizer {
                         ? String(content.prefix(maxToolResultCharacters)) + "…"
                         : content
                     lines.append("[\(isError ? "Tool error" : "Tool result"): \(clipped)]")
+                case .image:
+                    lines.append("[User shared an image]")
                 }
             }
         }

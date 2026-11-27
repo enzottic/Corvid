@@ -26,12 +26,18 @@ enum DisplayMapping {
             switch message.role {
             case .user:
                 let text = message.textContent
-                if !text.isEmpty {
+                let images = message.contentBlocks.indices.compactMap { blockIndex -> String? in
+                    guard case .image = message.contentBlocks[blockIndex] else { return nil }
+                    return "\(messageIndex).\(blockIndex)"
+                }
+                if !text.isEmpty || !images.isEmpty {
                     finishTurn()
-                    if let label = ScheduledNote.label(text) {
+                    if images.isEmpty, let label = ScheduledNote.label(text) {
                         items.append(DisplayItem(id: "\(messageIndex)", kind: .scheduled, text: label))
                     } else {
-                        items.append(DisplayItem(id: "\(messageIndex)", kind: .user, text: text))
+                        items.append(DisplayItem(
+                            id: "\(messageIndex)", kind: .user, text: text, images: images.isEmpty ? nil : images
+                        ))
                     }
                 }
             case .assistant:
@@ -70,6 +76,17 @@ enum DisplayMapping {
         }
         finishTurn()
         return items
+    }
+
+    static let imageTypes: Set<String> = ["image/jpeg", "image/png", "image/gif", "image/webp"]
+
+    /// The image a `DisplayItem.images` ref ("message.block") points at.
+    static func image(_ ref: String, in messages: [LLMMessage]) -> (mediaType: String, data: Data)? {
+        let parts = ref.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 2, messages.indices.contains(parts[0]) else { return nil }
+        let blocks = messages[parts[0]].contentBlocks
+        guard blocks.indices.contains(parts[1]), case .image(let mediaType, let data) = blocks[parts[1]] else { return nil }
+        return (mediaType, data)
     }
 
     static func argumentSummary(_ input: JSONObject) -> String {

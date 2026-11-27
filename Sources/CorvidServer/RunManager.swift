@@ -124,7 +124,7 @@ actor RunManager {
         activeRunByPersona[personaID]
     }
 
-    func start(personaID: UUID, text: String) async throws -> UUID {
+    func start(personaID: UUID, text: String, images: [ImageUpload] = []) async throws -> UUID {
         guard let stored = await store.get(personaID) else { throw RunError.personaNotFound }
         let persona = stored.persona
         guard let endpoint = await keys.endpoint(persona.providerID) else { throw RunError.unknownProvider(persona.providerID) }
@@ -137,9 +137,13 @@ actor RunManager {
         runs[run.id] = run
         activeRunByPersona[personaID] = run.id
 
+        let userMessage = LLMMessage(
+            role: .user,
+            contentBlocks: images.map { .image(mediaType: $0.mediaType, data: $0.data) } + (text.isEmpty ? [] : [.text(text)])
+        )
         // Older turns live on in the summary; the window is a safety net if summarizing fell behind.
         let window = HistoryWindow.fit(Array(stored.messages[stored.historyStart...]), tokenBudget: config.historyTokenBudget)
-        let initialMessages = HistoryWindow.closingUnansweredTurns(window + [.text(role: .user, text)])
+        let initialMessages = HistoryWindow.closingUnansweredTurns(window + [userMessage])
         let summary = stored.summary
         let loopConfig = AgentLoopConfig(
             provider: ProviderFactory.make(endpoint, model: persona.model, useToolFallback: config.useToolFallback, effort: config.anthropicEffort),
