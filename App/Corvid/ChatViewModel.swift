@@ -217,7 +217,7 @@ final class ChatViewModel {
         flush()
         deliverReply()
         if let detail = try? await api.persona(personaID) {
-            savedItems = detail.items
+            savedItems = keepingOnScreenIDs(detail.items)
             liveItems = []
             apply(detail.persona)
             onPersonaChange(detail.persona)
@@ -252,6 +252,20 @@ final class ChatViewModel {
     private func apply(_ persona: Persona) {
         name = persona.name
         avatar = persona.avatar
+    }
+
+    /// The server names items differently from the live ones shown during a run. Swapping
+    /// IDs makes SwiftUI treat each row as new and slide it in from the bottom, so rows
+    /// that line up with what's already on screen keep their current IDs.
+    private func keepingOnScreenIDs(_ fetched: [DisplayItem]) -> [DisplayItem] {
+        let onScreen = allItems
+        var result = fetched
+        for index in result.indices {
+            guard index < onScreen.count, onScreen[index].kind == result[index].kind else { break }
+            result[index].id = onScreen[index].id
+        }
+        // Mixing old and new IDs must not produce duplicates; if it would, take the server's.
+        return Set(result.map(\.id)).count == result.count ? result : fetched
     }
 
     private func nextLiveID() -> String {
