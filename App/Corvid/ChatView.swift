@@ -36,6 +36,10 @@ struct ChatView: View {
                     ApprovalCard(approval: approval, respond: model.respondToApproval)
                         .transition(.slideUp)
                 }
+                if model.showsThinkingIndicator {
+                    ThinkingIndicator(activity: model.activity)
+                        .transition(.opacity)
+                }
                 if model.showsTypingIndicator {
                     TypingIndicator()
                         .bubble(foreground: AnyShapeStyle(.secondary), background: AnyShapeStyle(.fill.tertiary))
@@ -50,6 +54,7 @@ struct ChatView: View {
             .padding()
             .animation(.snappy, value: model.insertedItemCount)
             .animation(.snappy, value: model.showsTypingIndicator)
+            .animation(.snappy, value: model.showsThinkingIndicator)
             .animation(.snappy, value: model.pendingApproval)
         }
         // Rebuild the scroll view once history arrives. Otherwise it lays out empty, then the
@@ -224,7 +229,13 @@ struct MessageRow: View {
                 VStack(alignment: .leading, spacing: 6) {
                     MarkdownText(text)
                         .bubble(foreground: AnyShapeStyle(.primary), background: AnyShapeStyle(.fill.tertiary))
-                    LinkPreviewRow(urls: Links.previewable(in: text))
+                    let sources = item.sources ?? []
+                    // Pages already listed as sources don't also get a preview card.
+                    let sourceURLs = Set(sources.compactMap(\.link))
+                    LinkPreviewRow(urls: Links.previewable(in: text).filter { !sourceURLs.contains($0) })
+                    if !sources.isEmpty {
+                        SourcesButton(sources: sources)
+                    }
                 }
                 Spacer(minLength: 60)
             }

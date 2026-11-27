@@ -1,6 +1,12 @@
 import Foundation
 
 struct ProviderEndpoint: Sendable, Equatable {
+    enum Kind: Sendable, Equatable {
+        case openAICompatible
+        case anthropic
+    }
+
+    var kind: Kind = .openAICompatible
     var id: String
     var name: String
     var baseURL: URL
@@ -16,6 +22,7 @@ struct ServerConfig: Sendable {
     var defaultModel: String?
     var useToolFallback: Bool
     var historyTokenBudget: Int
+    var anthropicEffort: String
     var dataDirectory: URL
 
     func provider(_ id: String) -> ProviderEndpoint? {
@@ -37,6 +44,13 @@ struct ServerConfig: Sendable {
                 baseURL: URL(string: env["CORVID_OLLAMA_URL"] ?? "http://127.0.0.1:11434/v1")!,
                 apiKey: nil
             ),
+            ProviderEndpoint(
+                kind: .anthropic,
+                id: "anthropic",
+                name: "Anthropic",
+                baseURL: URL(string: env["CORVID_ANTHROPIC_URL"] ?? "https://api.anthropic.com")!,
+                apiKey: env["ANTHROPIC_API_KEY"].nonEmpty
+            ),
         ]
         return ServerConfig(
             host: env["CORVID_HOST"] ?? "127.0.0.1",
@@ -47,6 +61,7 @@ struct ServerConfig: Sendable {
             defaultModel: env["CORVID_MODEL"].nonEmpty,
             useToolFallback: env["CORVID_TOOL_FALLBACK"] == "1",
             historyTokenBudget: env["CORVID_HISTORY_TOKENS"].flatMap(Int.init) ?? 128_000,
+            anthropicEffort: env["CORVID_ANTHROPIC_EFFORT"].nonEmpty ?? "high",
             dataDirectory: env["CORVID_DATA_DIR"].map { URL(fileURLWithPath: $0) }
                 ?? support.appendingPathComponent("Corvid", isDirectory: true)
         )

@@ -71,7 +71,7 @@ struct ActivityGroupRow: View {
     @ViewBuilder
     private var statusIcon: some View {
         if isActive {
-            ProgressView().controlSize(.mini)
+            Image(systemName: "circle.dotted")
         } else if failedCount > 0 {
             Image(systemName: "exclamationmark.circle")
         } else {
@@ -88,9 +88,6 @@ struct ActivityGroupRow: View {
     }
 
     private var summary: String {
-        if isActive, let current = steps.last {
-            return current.kind == .reasoning ? "Thinking" : "Working · \(current.toolName ?? "tool")"
-        }
         var parts: [String] = []
         if steps.contains(where: { $0.kind == .reasoning }) { parts.append("Thought") }
         if !tools.isEmpty {

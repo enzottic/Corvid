@@ -4,6 +4,7 @@ A native agent harness for local models, built around Personas: agents you defin
 
 ```
 SwiftUI app ──SSE──▶ corvid-server (Hummingbird) ──▶ oMLX / Ollama (OpenAI-compatible)
+                                                    └─▶ Anthropic (Claude, Messages API)
                          └─ SwiftAgentCore (agent loop, tools, providers)
 ```
 
@@ -24,6 +25,8 @@ Start at least one model server:
 - **oMLX** (default): start its server from the oMLX app, or run `omlx start`. It listens on `127.0.0.1:8000`.
 - **Ollama**: `brew install ollama && ollama serve`, then `ollama pull qwen3:8b`.
 
+- **Anthropic** (Claude): set `ANTHROPIC_API_KEY`. With the launch agent, run `scripts/corvid anthropic-key` and paste the key when it asks. It's saved to `anthropic-api-key` in the data directory (readable only by you) and the server restarts.
+
 Each persona picks its model from any running provider when you create or edit it.
 
 ## Run the server
@@ -42,11 +45,18 @@ swift run corvid-server
 | `CORVID_OMLX_URL` | `http://127.0.0.1:8000/v1` |
 | `OMLX_API_KEY` | unset (only needed if oMLX requires its API key) |
 | `CORVID_OLLAMA_URL` | `http://127.0.0.1:11434/v1` |
+| `ANTHROPIC_API_KEY` | unset (Anthropic shows as unavailable) |
+| `CORVID_ANTHROPIC_URL` | `https://api.anthropic.com` |
+| `CORVID_ANTHROPIC_EFFORT` | `high` (`low`, `medium`, `high`, `xhigh` or `max`; models before 4.6 ignore it) |
 | `CORVID_TOOL_FALLBACK` | `0` (set `1` for models without native tool calling) |
 | `CORVID_HISTORY_TOKENS` | `128000` (older turns are dropped past this) |
 | `CORVID_DATA_DIR` | `~/Library/Application Support/Corvid` |
 
 Each persona and its conversation is stored as a JSON file under `personas/` in the data directory. Shared memory lives in `memory.json`.
+
+## Claude
+
+Anthropic personas stream from the Messages API with adaptive thinking. The reasoning summary shows like a local model's reasoning does. Within one reply Claude keeps its reasoning across tool calls. Earlier replies are sent back without it, because Corvid stores only text and tool calls. On models that can decline a request (Opus 5.5, Sonnet 5.5 and the Fable models), a declined request is retried on Anthropic's recommended fallback model. If none takes it, the reply ends with a note that Claude declined. Usage is billed to your API key.
 
 ## Keep it running and reach it from your phone
 

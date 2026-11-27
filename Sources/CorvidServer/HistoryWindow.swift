@@ -32,6 +32,24 @@ enum HistoryWindow {
         return cut > start ? cut : nil
     }
 
+    static let unansweredNote = "[No reply: this turn ended before I answered it.]"
+
+    /// A run that failed or was cut off can leave a user message with no reply, or with an
+    /// empty one. Sent as-is, the model reads that message as still open and answers it
+    /// alongside the next one. Drops empty replies and closes each unanswered turn with a note,
+    /// so the newest message is the request (and "try again" still has the old one to go on).
+    static func closingUnansweredTurns(_ messages: [LLMMessage]) -> [LLMMessage] {
+        var result: [LLMMessage] = []
+        for message in messages {
+            if message.role == .assistant, message.contentBlocks.isEmpty { continue }
+            if isTurnStart(message), let previous = result.last, isTurnStart(previous) {
+                result.append(.text(role: .assistant, unansweredNote))
+            }
+            result.append(message)
+        }
+        return result
+    }
+
     static func estimatedTokens(_ message: LLMMessage) -> Int {
         let bytes = (try? JSONEncoder().encode(message).count) ?? message.textContent.utf8.count
         return bytes / 4 + 1

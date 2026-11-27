@@ -22,7 +22,9 @@ final class ChatViewModel {
     private(set) var isRunning = false
     private(set) var runningToolID: String?
     private(set) var isTyping = false
-    private(set) var isWaitingLong = false
+    /// What the persona is doing between replies, e.g. "Searching MagMod softbox".
+    /// `nil` means it's just thinking.
+    private(set) var activity: String?
     private(set) var insertedItemCount = 0
     /// Flips once the first fetch of the conversation finishes (successfully or not).
     private(set) var hasLoaded = false
@@ -30,14 +32,16 @@ final class ChatViewModel {
 
     var allItems: [DisplayItem] { savedItems + liveItems }
     private(set) var pendingApproval: PendingApproval?
-    var showsTypingIndicator: Bool { (isTyping || isWaitingLong) && pendingApproval == nil }
+    /// Dots only while reply text is actually streaming in.
+    var showsTypingIndicator: Bool { isTyping && pendingApproval == nil }
+    /// Everything else in a run (thinking, tools) shows what it's doing instead.
+    var showsThinkingIndicator: Bool { isRunning && !isTyping && pendingApproval == nil }
 
     private var runID: UUID?
     private var streamTask: Task<Void, Never>?
     private var pendingText = ""
     private var pendingReasoning = ""
     private var flushTask: Task<Void, Never>?
-    private var quietTimer: Task<Void, Never>?
     private var liveCounter = 0
     private var loadTask: Task<Void, Never>?
 
@@ -111,7 +115,7 @@ final class ChatViewModel {
     private func follow(runID: UUID) {
         self.runID = runID
         isRunning = true
-        restartQuietTimer()
+        activity = nil
         streamTask = Task {
             do {
                 for try await sequenced in api.events(runID: runID) {
@@ -144,6 +148,8 @@ final class ChatViewModel {
         case .reasoningDelta(let text):
             pendingReasoning += text
             scheduleFlush()
+        case .status(let text):
+            activity = text
         case .toolStarted(let name, let summary):
             flush()
             deliverReply()
@@ -157,13 +163,13 @@ final class ChatViewModel {
                 if isError { liveItems[index].text = result }
             }
             runningToolID = nil
+            if isError { activity = nil }
         case .approvalRequested(let id, let toolName, let summary):
             flush()
             deliverReply()
             pendingApproval = PendingApproval(id: id, toolName: toolName, summary: summary)
         case .approvalResolved(let id, _):
             if pendingApproval?.id == id { pendingApproval = nil }
-            restartQuietTimer()
         case .error(let message):
             flush()
             deliverReply()
@@ -190,22 +196,10 @@ final class ChatViewModel {
     }
 
     private func deliverReply() {
-        let hasReply = isTyping
+        if isTyping { activity = nil }
         appendLive(pendingText, as: .assistant)
         pendingText = ""
         isTyping = false
-        if hasReply { restartQuietTimer() }
-    }
-
-    private func restartQuietTimer() {
-        quietTimer?.cancel()
-        isWaitingLong = false
-        guard isRunning else { return }
-        quietTimer = Task {
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, isRunning else { return }
-            isWaitingLong = true
-        }
     }
 
     private func appendLive(_ chunk: String, as kind: DisplayItem.Kind) {
@@ -232,7 +226,7 @@ final class ChatViewModel {
             liveItems = []
         }
         isRunning = false
-        restartQuietTimer()
+        activity = nil
         runningToolID = nil
         pendingApproval = nil
         runID = nil

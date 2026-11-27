@@ -183,13 +183,36 @@ public struct DisplayItem: Codable, Sendable, Identifiable, Hashable {
     public var text: String
     public var toolName: String?
     public var isError: Bool
+    /// Web pages behind an assistant reply, set on the last reply of a turn that searched the web.
+    public var sources: [WebSource]?
 
-    public init(id: String = UUID().uuidString, kind: Kind, text: String, toolName: String? = nil, isError: Bool = false) {
+    public init(
+        id: String = UUID().uuidString, kind: Kind, text: String, toolName: String? = nil,
+        isError: Bool = false, sources: [WebSource]? = nil
+    ) {
         self.id = id
         self.kind = kind
         self.text = text
         self.toolName = toolName
         self.isError = isError
+        self.sources = sources
+    }
+}
+
+public struct WebSource: Codable, Sendable, Hashable, Identifiable {
+    public var url: String
+    public var title: String
+    public var snippet: String
+    /// The agent opened the page itself, not just saw it in search results.
+    public var wasRead: Bool
+
+    public var id: String { url }
+
+    public init(url: String, title: String, snippet: String = "", wasRead: Bool = false) {
+        self.url = url
+        self.title = title
+        self.snippet = snippet
+        self.wasRead = wasRead
     }
 }
 
@@ -252,6 +275,8 @@ public struct ModelList: Codable, Sendable {
 public enum RunEvent: Codable, Sendable, Equatable {
     case textDelta(text: String)
     case reasoningDelta(text: String)
+    /// A short, present-tense line about what the model is doing, like "Searching the web for …".
+    case status(String)
     case toolStarted(name: String, summary: String)
     case toolFinished(name: String, result: String, isError: Bool)
     case approvalRequested(id: UUID, toolName: String, summary: String)

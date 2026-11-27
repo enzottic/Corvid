@@ -130,10 +130,11 @@ actor RunManager {
         activeRunByPersona[personaID] = run.id
 
         // Older turns live on in the summary; the window is a safety net if summarizing fell behind.
-        let history = HistoryWindow.fit(Array(stored.messages[stored.historyStart...]), tokenBudget: config.historyTokenBudget)
+        let window = HistoryWindow.fit(Array(stored.messages[stored.historyStart...]), tokenBudget: config.historyTokenBudget)
+        let initialMessages = HistoryWindow.closingUnansweredTurns(window + [.text(role: .user, text)])
         let summary = stored.summary
         let loopConfig = AgentLoopConfig(
-            provider: ProviderFactory.make(endpoint, model: persona.model, useToolFallback: config.useToolFallback),
+            provider: ProviderFactory.make(endpoint, model: persona.model, useToolFallback: config.useToolFallback, effort: config.anthropicEffort),
             tools: PersonaPrompt.tools(tools, for: persona),
             buildSystemPrompt: { [memory] in PersonaPrompt.build(persona: persona, memories: await memory.all(), summary: summary) },
             confirmationHandler: { [run] toolName, summary in
@@ -144,12 +145,13 @@ actor RunManager {
 
         let store = self.store
         let task = Task {
-            // The loop re-emits messageAppended for the history passed in.
-            var alreadyStored = history.count
+            // The loop re-emits messageAppended for the history passed in; only the new user message is unsaved.
+            var alreadyStored = initialMessages.count - 1
             var pendingReasoning = ""
+            var runningToolInput: [String: JSONObject] = [:]
             let events = runAgentLoop(
                 config: loopConfig,
-                initialMessages: history + [.text(role: .user, text)],
+                initialMessages: initialMessages,
                 onEvent: { _ in }
             )
             for await event in events {
@@ -157,6 +159,9 @@ actor RunManager {
                 case .messageAppended(let message):
                     if alreadyStored > 0 {
                         alreadyStored -= 1
+                    } else if message.role == .assistant, message.contentBlocks.isEmpty, pendingReasoning.isEmpty {
+                        // A cut-off or empty response; saving it would make the turn look answered-but-blank.
+                        continue
                     } else if message.role == .assistant {
                         await store.append(message, reasoning: pendingReasoning, to: personaID)
                         pendingReasoning = ""
@@ -169,9 +174,15 @@ actor RunManager {
                     pendingReasoning += delta
                     await run.publish(.reasoningDelta(text: delta))
                 case .toolExecutionStart(let name, let input):
+                    runningToolInput[name] = input
+                    await run.publish(.status(DisplayMapping.activity(toolName: name, input: input)))
                     await run.publish(.toolStarted(name: name, summary: DisplayMapping.argumentSummary(input)))
                 case .toolExecutionEnd(let name, let result, let isError):
                     await run.publish(.toolFinished(name: name, result: String(result.prefix(500)), isError: isError))
+                    if !isError, let input = runningToolInput.removeValue(forKey: name),
+                       let followUp = DisplayMapping.followUp(toolName: name, input: input) {
+                        await run.publish(.status(followUp))
+                    }
                 case .error(let error):
                     await run.publish(.error(Self.message(for: error, provider: endpoint)))
                 default:
@@ -223,7 +234,7 @@ actor RunManager {
 
         summarizing.insert(personaID)
         defer { summarizing.remove(personaID) }
-        let provider = ProviderFactory.make(endpoint, model: stored.persona.model, useToolFallback: false)
+        let provider = ProviderFactory.make(endpoint, model: stored.persona.model, useToolFallback: false, effort: config.anthropicEffort)
         do {
             guard let summary = try await ConversationSummarizer.summarize(
                 provider: provider,

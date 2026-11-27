@@ -56,9 +56,43 @@ struct WebSearchTool: AgentTool {
 
         let results = Self.results(fromHTML: String(decoding: data, as: UTF8.self)).prefix(maxResults)
         guard !results.isEmpty else { return "No results found for \"\(query)\"." }
-        return results.enumerated().map { index, result in
+        return Self.format(Array(results))
+    }
+
+    /// The text the model sees. `results(fromToolOutput:)` reads it back, so change both together.
+    static func format(_ results: [SearchResult]) -> String {
+        results.enumerated().map { index, result in
             "\(index + 1). \(result.title)\n\(result.url)\n\(result.snippet)"
         }.joined(separator: "\n\n")
+    }
+
+    /// Reads back what `format` wrote, e.g. from a saved tool result.
+    static func results(fromToolOutput output: String) -> [SearchResult] {
+        // Walk lines rather than splitting on blank lines: an empty snippet leaves extra newlines.
+        let lines = output.components(separatedBy: "\n")
+        var results: [SearchResult] = []
+        var index = 0
+        while index + 1 < lines.count {
+            guard let numbered = lines[index].range(of: #"^\d+\. "#, options: .regularExpression),
+                  lines[index + 1].hasPrefix("http")
+            else {
+                index += 1
+                continue
+            }
+            var snippet: [String] = []
+            var next = index + 2
+            while next < lines.count, !lines[next].isEmpty {
+                snippet.append(lines[next])
+                next += 1
+            }
+            results.append(SearchResult(
+                title: String(lines[index][numbered.upperBound...]),
+                url: lines[index + 1],
+                snippet: snippet.joined(separator: "\n")
+            ))
+            index = next
+        }
+        return results
     }
 
     func humanReadableSummary(for input: JSONObject) -> String {

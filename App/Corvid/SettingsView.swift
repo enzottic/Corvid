@@ -87,6 +87,7 @@ struct SettingsView: View {
         guard let url = URL(string: urlText.trimmingCharacters(in: .whitespaces)),
               let scheme = url.scheme, ["http", "https"].contains(scheme), url.host != nil
         else { return nil }
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         return CorvidConnection(baseURL: url, token: token.isEmpty ? nil : token)
     }
 

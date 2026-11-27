@@ -3,7 +3,14 @@ import CorvidShared
 import SwiftAgentCore
 
 enum ProviderFactory {
-    static func make(_ endpoint: ProviderEndpoint, model: String, useToolFallback: Bool) -> LLMProvider {
+    static func make(_ endpoint: ProviderEndpoint, model: String, useToolFallback: Bool, effort: String = "high") -> LLMProvider {
+        if endpoint.kind == .anthropic {
+            // Claude calls tools natively; the structured fallback never applies.
+            return AnthropicProvider(
+                displayName: endpoint.name, baseURL: endpoint.baseURL,
+                apiKey: endpoint.apiKey, model: model, effort: effort
+            )
+        }
         let base = OpenAICompatibleProvider(
             displayName: endpoint.name,
             profile: endpoint.id == "ollama" ? .ollama : .generic(endpoint.id),
@@ -17,6 +24,7 @@ enum ProviderFactory {
     }
 
     static func models(of endpoint: ProviderEndpoint) async -> [String]? {
+        if endpoint.kind == .anthropic, endpoint.apiKey == nil { return nil }
         let provider = make(endpoint, model: "", useToolFallback: false)
         return try? await provider.availableModels().map(\.id)
     }

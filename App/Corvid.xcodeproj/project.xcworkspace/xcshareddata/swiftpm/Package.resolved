@@ -1,5 +1,5 @@
 {
-  "originHash" : "fc779255cfdeaea2f98a279fc7442d9d923ab8f3cc61eb84a1558bc27a88c796",
+  "originHash" : "d7ba55ffd770bfa1cee230812367cc3621b95f43ccbfa6dd01153e5bffc4783e",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -17,6 +17,15 @@
       "state" : {
         "revision" : "aa61ccf3fe6e6c012823a0c08a45d79855a26ee0",
         "version" : "2.29.0"
+      }
+    },
+    {
+      "identity" : "matrix-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mana-am/matrix-swift",
+      "state" : {
+        "revision" : "a3ffba506a162f6659cf902ac284b4bf224837c2",
+        "version" : "0.2.2"
       }
     },
     {

@@ -23,6 +23,73 @@ final class DisplayMappingTests: XCTestCase {
         XCTAssertEqual(items[2].text, "HTTP 500")
     }
 
+    private static let searchOutput = WebSearchTool.format([
+        SearchResult(title: "Swift", url: "https://www.swift.org/", snippet: "A language."),
+        SearchResult(title: "Docs", url: "https://docs.example.com/a", snippet: "Reference."),
+        SearchResult(title: "Blog", url: "https://blog.example.net/post", snippet: ""),
+        SearchResult(title: "Forum", url: "https://forum.example.org/t/1", snippet: ""),
+    ])
+
+    private func searchTurn(_ reply: String, fetched: String? = nil) -> [LLMMessage] {
+        var messages: [LLMMessage] = [
+            .text(role: .user, "Look it up"),
+            LLMMessage(role: .assistant, contentBlocks: [.toolUse(id: "s", name: "web_search", input: ["query": .string("swift")])]),
+            LLMMessage(role: .tool, contentBlocks: [.toolResult(toolUseId: "s", content: Self.searchOutput, isError: false)]),
+        ]
+        if let fetched {
+            messages += [
+                LLMMessage(role: .assistant, contentBlocks: [.toolUse(id: "f", name: "fetch_url", input: ["url": .string(fetched)])]),
+                LLMMessage(role: .tool, contentBlocks: [.toolResult(toolUseId: "f", content: "page text", isError: false)]),
+            ]
+        }
+        messages.append(.text(role: .assistant, reply))
+        return messages
+    }
+
+    func testSearchOutputReadsBackAsResults() {
+        XCTAssertEqual(WebSearchTool.results(fromToolOutput: Self.searchOutput).map(\.url), [
+            "https://www.swift.org/", "https://docs.example.com/a", "https://blog.example.net/post", "https://forum.example.org/t/1",
+        ])
+        XCTAssertEqual(WebSearchTool.results(fromToolOutput: "No results found for \"x\"."), [])
+    }
+
+    func testReadPagesAndMentionedSitesBecomeSourcesOnTheReply() throws {
+        let items = DisplayMapping.items(from: searchTurn("Per swift.org and the forum.example.org thread…", fetched: "https://docs.example.com/a"))
+        let sources = try XCTUnwrap(items.last?.sources)
+        XCTAssertEqual(sources.map(\.url), ["https://docs.example.com/a", "https://www.swift.org/", "https://forum.example.org/t/1"])
+        XCTAssertEqual(sources.first?.title, "Docs")
+        XCTAssertEqual(sources.map(\.wasRead), [true, false, false])
+    }
+
+    func testUnmentionedResultsFallBackToTheTopFew() throws {
+        let sources = try XCTUnwrap(DisplayMapping.items(from: searchTurn("Here's what I found.")).last?.sources)
+        XCTAssertEqual(sources.count, SourceCollector.fallbackCount)
+    }
+
+    func testSourcesStayWithTheirTurn() {
+        let items = DisplayMapping.items(from: searchTurn("Found it.") + [.text(role: .user, "Thanks"), .text(role: .assistant, "Anytime.")])
+        XCTAssertNotNil(items.first { $0.text == "Found it." }?.sources)
+        XCTAssertNil(items.last?.sources)
+    }
+
+    func testSearchResultPagesAreNotSources() {
+        XCTAssertTrue(SourceCollector.isSearchPage("https://www.bing.com/search?q=sonos"))
+        XCTAssertTrue(SourceCollector.isSearchPage("https://duckduckgo.com/html/?q=sonos"))
+        XCTAssertTrue(SourceCollector.isSearchPage("https://www.amazon.com/s?k=Sonos+Beam"))
+        XCTAssertFalse(SourceCollector.isSearchPage("https://www.rtings.com/soundbar/reviews/sonos/beam-gen-2"))
+        XCTAssertFalse(SourceCollector.isSearchPage("https://www.amazon.com/dp/B0ABC"))
+    }
+
+    func testFailedToolCallsAddNoSources() {
+        let messages: [LLMMessage] = [
+            .text(role: .user, "Look it up"),
+            LLMMessage(role: .assistant, contentBlocks: [.toolUse(id: "f", name: "fetch_url", input: ["url": .string("https://example.com")])]),
+            LLMMessage(role: .tool, contentBlocks: [.toolResult(toolUseId: "f", content: "HTTP 500", isError: true)]),
+            .text(role: .assistant, "That failed."),
+        ]
+        XCTAssertNil(DisplayMapping.items(from: messages).last?.sources)
+    }
+
     func testIDsAreStableAcrossCalls() {
         let messages: [LLMMessage] = [.text(role: .user, "Hi"), .text(role: .assistant, "Hello")]
         XCTAssertEqual(DisplayMapping.items(from: messages).map(\.id), DisplayMapping.items(from: messages).map(\.id))
@@ -221,6 +288,36 @@ final class MemoryStoreTests: XCTestCase {
         await memory.forgetAll()
         let remaining = await MemoryStore(directory: directory).all()
         XCTAssertTrue(remaining.isEmpty)
+    }
+}
+
+final class UnansweredTurnTests: XCTestCase {
+    func testEmptyRepliesAndBackToBackMessagesGetANote() {
+        let messages: [LLMMessage] = [
+            .text(role: .user, "Hi there"),
+            .text(role: .user, "Hello?"),
+            .text(role: .assistant, "Hey."),
+            .text(role: .user, "Reply with a link"),
+            LLMMessage(role: .assistant, contentBlocks: []),
+            .text(role: .user, "What's a TourBox?"),
+        ]
+        let repaired = HistoryWindow.closingUnansweredTurns(messages)
+        XCTAssertEqual(repaired.map(\.textContent), [
+            "Hi there", HistoryWindow.unansweredNote, "Hello?", "Hey.",
+            "Reply with a link", HistoryWindow.unansweredNote, "What's a TourBox?",
+        ])
+        XCTAssertEqual(repaired.last?.role, .user)
+    }
+
+    func testAnsweredTurnsAndToolResultsAreLeftAlone() {
+        let messages: [LLMMessage] = [
+            .text(role: .user, "Look it up"),
+            LLMMessage(role: .assistant, contentBlocks: [.toolUse(id: "s", name: "web_search", input: [:])]),
+            LLMMessage(role: .tool, contentBlocks: [.toolResult(toolUseId: "s", content: "1. A\nhttps://a.com\n", isError: false)]),
+            .text(role: .assistant, "Found it."),
+            .text(role: .user, "Thanks"),
+        ]
+        XCTAssertEqual(HistoryWindow.closingUnansweredTurns(messages).count, messages.count)
     }
 }
 
@@ -551,5 +648,230 @@ final class ComputerToolTests: XCTestCase {
         XCTAssertEqual(command, "Run a command in ~/Projects\ngit status")
         let edit = EditFileTool().humanReadableSummary(for: ["path": .string("~/a.txt"), "old_string": .string("old"), "new_string": .string("new")])
         XCTAssertEqual(edit, "Edit ~/a.txt\n- old\n+ new")
+    }
+}
+
+// MARK: - Anthropic provider
+
+/// Serves canned SSE streams in order and records each request body.
+final class MockAnthropicProtocol: URLProtocol {
+    nonisolated(unsafe) static var streams: [String] = []
+    nonisolated(unsafe) static var requests: [[String: Any]] = []
+    nonisolated(unsafe) static var headers: [[String: String]] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "anthropic.mock" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        var body = request.httpBody ?? Data()
+        if body.isEmpty, let stream = request.httpBodyStream {
+            stream.open()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                body.append(buffer, count: count)
+            }
+            stream.close()
+        }
+        Self.requests.append((try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:])
+        Self.headers.append(request.allHTTPHeaderFields ?? [:])
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(Self.streams.removeFirst().utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    static func sse(_ events: [[String: Any]]) -> String {
+        events.map { event in
+            let data = try! JSONSerialization.data(withJSONObject: event)
+            return "event: \(event["type"]!)\ndata: \(String(data: data, encoding: .utf8)!)\n\n"
+        }.joined()
+    }
+}
+
+final class AnthropicProviderTests: XCTestCase {
+    override func setUp() {
+        URLProtocol.registerClass(MockAnthropicProtocol.self)
+        MockAnthropicProtocol.streams = []
+        MockAnthropicProtocol.requests = []
+        MockAnthropicProtocol.headers = []
+    }
+
+    override func tearDown() {
+        URLProtocol.unregisterClass(MockAnthropicProtocol.self)
+    }
+
+    private func provider(model: String = "claude-opus-5-5") -> AnthropicProvider {
+        AnthropicProvider(displayName: "Anthropic", baseURL: URL(string: "https://anthropic.mock")!, apiKey: "test-key", model: model, effort: "high")
+    }
+
+    private let toolTurn = MockAnthropicProtocol.sse([
+        ["type": "message_start", "message": ["usage": ["input_tokens": 10, "cache_read_input_tokens": 90]]],
+        ["type": "content_block_start", "index": 0, "content_block": ["type": "thinking", "thinking": "", "signature": ""]],
+        ["type": "content_block_delta", "index": 0, "delta": ["type": "thinking_delta", "thinking": "Check the time."]],
+        ["type": "content_block_delta", "index": 0, "delta": ["type": "signature_delta", "signature": "sig-1"]],
+        ["type": "content_block_stop", "index": 0],
+        ["type": "content_block_start", "index": 1, "content_block": ["type": "text", "text": ""]],
+        ["type": "content_block_delta", "index": 1, "delta": ["type": "text_delta", "text": "Let me look."]],
+        ["type": "content_block_stop", "index": 1],
+        ["type": "content_block_start", "index": 2, "content_block": ["type": "tool_use", "id": "toolu_1", "name": "current_time", "input": [:]]],
+        ["type": "content_block_delta", "index": 2, "delta": ["type": "input_json_delta", "partial_json": "{\"zone\":"]],
+        ["type": "content_block_delta", "index": 2, "delta": ["type": "input_json_delta", "partial_json": "\"UTC\"}"]],
+        ["type": "content_block_stop", "index": 2],
+        ["type": "message_delta", "delta": ["stop_reason": "tool_use"], "usage": ["output_tokens": 42]],
+        ["type": "message_stop"],
+    ])
+
+    private let textTurn = MockAnthropicProtocol.sse([
+        ["type": "message_start", "message": ["usage": ["input_tokens": 5]]],
+        ["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]],
+        ["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": "It's noon."]],
+        ["type": "content_block_stop", "index": 0],
+        ["type": "message_delta", "delta": ["stop_reason": "end_turn"], "usage": ["output_tokens": 3]],
+    ])
+
+    func testStreamsTextReasoningAndToolCalls() async throws {
+        MockAnthropicProtocol.streams = [toolTurn]
+        var text = "", reasoning = ""
+        let response = try await provider().sendMessage(
+            system: "Be brief.", messages: [.text(role: .user, "What time is it?")], tools: [],
+            onTextDelta: { text += $0 }, onReasoningDelta: { reasoning += $0 }
+        )
+
+        XCTAssertEqual(text, "Let me look.")
+        XCTAssertEqual(reasoning, "Check the time.")
+        XCTAssertEqual(response.stopReason, .toolUse)
+        XCTAssertEqual(response.contentBlocks, [
+            .text("Let me look."),
+            .toolUse(id: "toolu_1", name: "current_time", input: ["zone": .string("UTC")]),
+        ])
+        XCTAssertEqual(response.usage?.inputTokens, 100)
+        XCTAssertEqual(response.usage?.outputTokens, 42)
+
+        let body = try XCTUnwrap(MockAnthropicProtocol.requests.first)
+        XCTAssertEqual(body["model"] as? String, "claude-opus-5-5")
+        XCTAssertEqual(body["stream"] as? Bool, true)
+        XCTAssertEqual(body["system"] as? String, "Be brief.")
+        XCTAssertEqual(body["fallbacks"] as? String, "default")
+        XCTAssertEqual((body["thinking"] as? [String: Any])?["type"] as? String, "adaptive")
+        XCTAssertEqual((body["output_config"] as? [String: Any])?["effort"] as? String, "high")
+        XCTAssertNil(body["temperature"])
+        let headers = try XCTUnwrap(MockAnthropicProtocol.headers.first)
+        XCTAssertEqual(headers["x-api-key"], "test-key")
+        XCTAssertEqual(headers["anthropic-beta"], "server-side-fallback-2026-07-01,thinking-binding-controls-2026-08-01")
+    }
+
+    func testReplaysThinkingWithinARun() async throws {
+        MockAnthropicProtocol.streams = [toolTurn, textTurn]
+        let provider = provider()
+        let user = LLMMessage.text(role: .user, "What time is it?")
+        let first = try await provider.sendMessage(system: "", messages: [user], tools: [], onTextDelta: { _ in })
+        let history = [
+            user,
+            LLMMessage(role: .assistant, contentBlocks: first.contentBlocks),
+            LLMMessage(role: .tool, contentBlocks: [.toolResult(toolUseId: "toolu_1", content: "12:00", isError: false)]),
+        ]
+        _ = try await provider.sendMessage(system: "", messages: history, tools: [], onTextDelta: { _ in })
+
+        let messages = try XCTUnwrap(MockAnthropicProtocol.requests.last?["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages.map { $0["role"] as? String }, ["user", "assistant", "user"])
+        let assistant = try XCTUnwrap(messages[1]["content"] as? [[String: Any]])
+        XCTAssertEqual(assistant.map { $0["type"] as? String }, ["thinking", "text", "tool_use"])
+        XCTAssertEqual(assistant[0]["signature"] as? String, "sig-1")
+        let result = try XCTUnwrap((messages[2]["content"] as? [[String: Any]])?.first)
+        XCTAssertEqual(result["type"] as? String, "tool_result")
+    }
+
+    func testEarlierRunsReplayWithoutThinking() async throws {
+        MockAnthropicProtocol.streams = [textTurn]
+        let history: [LLMMessage] = [
+            .text(role: .user, "Hi"),
+            LLMMessage(role: .assistant, contentBlocks: [.text("Hello"), .toolUse(id: "toolu_old", name: "current_time", input: [:])]),
+            LLMMessage(role: .tool, contentBlocks: [.toolResult(toolUseId: "toolu_old", content: "9:00", isError: false)]),
+            .text(role: .assistant, "It's nine."),
+            .text(role: .user, "And now?"),
+        ]
+        _ = try await provider().sendMessage(system: "", messages: history, tools: [], onTextDelta: { _ in })
+
+        let messages = try XCTUnwrap(MockAnthropicProtocol.requests.last?["messages"] as? [[String: Any]])
+        // The tool result and the final user text merge into one user turn so roles alternate.
+        XCTAssertEqual(messages.map { $0["role"] as? String }, ["user", "assistant", "user", "assistant", "user"])
+        let types = messages.flatMap { ($0["content"] as? [[String: Any]] ?? []).map { $0["type"] as? String } }
+        XCTAssertFalse(types.contains("thinking"))
+    }
+
+    func testRefusalDropsToolCallsAndSaysSo() async throws {
+        MockAnthropicProtocol.streams = [MockAnthropicProtocol.sse([
+            ["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]],
+            ["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": "Sure"]],
+            ["type": "content_block_stop", "index": 0],
+            ["type": "content_block_start", "index": 1, "content_block": ["type": "tool_use", "id": "toolu_2", "name": "run_command", "input": [:]]],
+            ["type": "content_block_stop", "index": 1],
+            ["type": "message_delta", "delta": ["stop_reason": "refusal"]],
+        ])]
+        let response = try await provider().sendMessage(system: "", messages: [.text(role: .user, "x")], tools: [], onTextDelta: { _ in })
+        XCTAssertEqual(response.stopReason, .endTurn)
+        XCTAssertEqual(response.contentBlocks.count, 2)
+        XCTAssertEqual(response.contentBlocks.first, .text("Sure"))
+    }
+
+    func testMidStreamFallbackKeepsOnlyTextFromTheDeclinedAttempt() async throws {
+        MockAnthropicProtocol.streams = [MockAnthropicProtocol.sse([
+            ["type": "content_block_start", "index": 0, "content_block": ["type": "thinking", "thinking": "", "signature": "a"]],
+            ["type": "content_block_stop", "index": 0],
+            ["type": "content_block_start", "index": 1, "content_block": ["type": "text", "text": "Part one. "]],
+            ["type": "content_block_stop", "index": 1],
+            ["type": "content_block_start", "index": 2, "content_block": ["type": "fallback", "from": ["model": "claude-opus-5-5"], "to": ["model": "claude-opus-4-8"]]],
+            ["type": "content_block_stop", "index": 2],
+            ["type": "content_block_start", "index": 3, "content_block": ["type": "text", "text": "Part two."]],
+            ["type": "content_block_stop", "index": 3],
+            ["type": "message_delta", "delta": ["stop_reason": "end_turn"]],
+        ])]
+        let response = try await provider().sendMessage(system: "", messages: [.text(role: .user, "x")], tools: [], onTextDelta: { _ in })
+        XCTAssertEqual(response.contentBlocks, [.text("Part one. "), .text("Part two.")])
+    }
+
+    func testOlderModelsGetNoAdaptiveThinkingOrFallbacks() {
+        let haiku = ModelCapabilities(model: "claude-haiku-4-5")
+        XCTAssertFalse(haiku.adaptiveThinking)
+        XCTAssertFalse(haiku.serverFallbacks)
+        XCTAssertTrue(haiku.betas.isEmpty)
+
+        let sonnet = ModelCapabilities(model: "claude-sonnet-5-5")
+        XCTAssertTrue(sonnet.adaptiveThinking)
+        XCTAssertTrue(sonnet.serverFallbacks)
+
+        let newHaiku = ModelCapabilities(model: "claude-haiku-5-5")
+        XCTAssertTrue(newHaiku.adaptiveThinking)
+        XCTAssertFalse(newHaiku.serverFallbacks)
+    }
+}
+
+final class ActivityPhraseTests: XCTestCase {
+    func testDescribesWhatEachToolIsDoing() {
+        XCTAssertEqual(DisplayMapping.activity(toolName: "web_search", input: ["query": .string("swift actors")]),
+                       "Searching swift actors")
+        XCTAssertEqual(DisplayMapping.followUp(toolName: "web_search", input: ["query": .string("swift actors")]),
+                       "Looking over results for swift actors")
+        XCTAssertEqual(DisplayMapping.activity(toolName: "fetch_url", input: ["url": .string("https://www.example.com/a/b")]),
+                       "Opening example.com")
+        XCTAssertEqual(DisplayMapping.followUp(toolName: "fetch_url", input: ["url": .string("https://www.example.com/a/b")]),
+                       "Reading through example.com")
+        XCTAssertNil(DisplayMapping.followUp(toolName: "current_time", input: [:]))
+        XCTAssertEqual(DisplayMapping.activity(toolName: "read_file", input: ["path": .string("~/Notes/todo.md")]),
+                       "Reading todo.md")
+        XCTAssertEqual(DisplayMapping.activity(toolName: "run_command", input: ["command": .string("ls -la\necho hi")]),
+                       "Running ls -la")
+        XCTAssertEqual(DisplayMapping.activity(toolName: "web_search", input: [:]), "Searching the web")
+        XCTAssertEqual(DisplayMapping.activity(toolName: "some_new_tool", input: [:]), "Using some new tool")
+    }
+
+    func testClipsLongQueries() {
+        let phrase = DisplayMapping.activity(toolName: "web_search", input: ["query": .string(String(repeating: "a", count: 200))])
+        XCTAssertLessThan(phrase.count, 90)
+        XCTAssertTrue(phrase.contains("…"))
     }
 }
