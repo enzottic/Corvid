@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # Builds corvid-server for Linux. Build from the repo root (compose.yaml does this for you):
 #   docker build -f deploy/Dockerfile -t corvid-server .
 # Match SWIFT_VERSION to the compiler you build with on the Mac (`swift --version`).
@@ -6,7 +7,10 @@ ARG SWIFT_VERSION=6.4
 FROM swift:${SWIFT_VERSION}-noble AS build
 WORKDIR /src
 COPY . .
-RUN swift build -c release --product corvid-server --static-swift-stdlib \
+# .build lives in a BuildKit cache that outlasts each build, so an update only recompiles what changed
+# instead of every dependency. The binary is copied out because the cache isn't part of the image.
+RUN --mount=type=cache,target=/src/.build \
+    swift build -c release --product corvid-server --static-swift-stdlib \
     && cp "$(swift build -c release --show-bin-path)/corvid-server" /corvid-server
 
 FROM ubuntu:noble
