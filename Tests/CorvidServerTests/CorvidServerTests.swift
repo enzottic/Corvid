@@ -928,3 +928,45 @@ final class ProviderKeysTests: XCTestCase {
         } catch { XCTFail("\(error)") }
     }
 }
+
+final class ReadOnlyCommandTests: XCTestCase {
+    private let home = URL(fileURLWithPath: ComputerAccess.home)
+
+    private func readOnly(_ command: String) -> Bool {
+        ReadOnlyCommand.isReadOnly(command, in: home)
+    }
+
+    func testPlainLookingCommandsRunWithoutApproval() {
+        for command in [
+            "ls -la", "ls ~/Documents | head -20", "cat README.md", "grep -n 'foo$' notes.txt",
+            "git status", "git -C ~/Projects/x log --oneline -5", "git diff HEAD~1 -- src",
+            "cd ~/Projects && git branch -a", "find . -name '*.swift' -type f", "wc -l a.txt b.txt; pwd",
+            "du -sh ~/Downloads", "which swift || echo none", "sort -n data.txt | head",
+        ] {
+            XCTAssertTrue(readOnly(command), command)
+        }
+    }
+
+    func testAnythingThatCouldChangeThingsNeedsApproval() {
+        for command in [
+            "rm -rf foo", "ls > out.txt", "cat a >> b", "echo $(rm x)", "echo `rm x`", "ls; rm x",
+            "ls && touch x", "find . -delete", "find . -exec rm {} +", "sort -o out in", "sort -no out in",
+            "git push", "git commit -m x", "git branch -D main", "git tag v1", "git -c core.pager=x log",
+            "git diff --output=x", "FOO=1 ls", "sleep 100 &", "sed -i s/a/b/ f", "awk '{print}' f",
+            "xargs rm", "tee f", "sort -n data.txt | uniq", "ls | sh", "echo \"$HOME\"", "cat 'unterminated", "", "rg --pre=sh foo",
+            "ls (x)", "cat ~/**/id_rsa", "hostname evil",
+        ] {
+            XCTAssertFalse(readOnly(command), command)
+        }
+    }
+
+    func testSensitiveFilesStillNeedApproval() {
+        for command in [
+            "cat ~/.ssh/id_rsa", "cat .env", "cd ~/.ssh && cat config", "head -1 ~/.aws/credentials",
+            "grep -r token ~", "rg password", "grep --file=~/.netrc x y", "cat server.pem",
+        ] {
+            XCTAssertFalse(readOnly(command), command)
+        }
+        XCTAssertTrue(ReadOnlyCommand.isReadOnly("rg TODO", in: home.appendingPathComponent("Projects")))
+    }
+}

@@ -60,6 +60,12 @@ enum ComputerAccess {
         return sensitiveExtensions.contains(url.pathExtension.lowercased())
     }
 
+    /// Whether a recursive search of `folder` would reach one of the sensitive folders.
+    static func containsSensitiveFolder(_ folder: URL) -> Bool {
+        let path = folder.path == "/" ? "" : folder.path
+        return sensitiveFolders.contains { ((home as NSString).appendingPathComponent($0)).hasPrefix(path + "/") }
+    }
+
     static func string(_ input: JSONObject, _ key: String) throws -> String {
         guard let value = input[key]?.stringValue else { throw ComputerToolError.missing(key) }
         return value
@@ -305,8 +311,15 @@ struct EditFileTool: AgentTool {
 
 struct RunCommandTool: AgentTool {
     let name = "run_command"
-    let description = "Run a shell command (\(ComputerAccess.shellName)) on \(ComputerAccess.machine) and return its output and exit code. There's no terminal to type into, so avoid commands that wait for input, and never use sudo. The user approves each command."
+    let description = "Run a shell command (\(ComputerAccess.shellName)) on \(ComputerAccess.machine) and return its output and exit code. There's no terminal to type into, so avoid commands that wait for input, and never use sudo. Read-only commands (ls, cat, grep, find, git status/log/diff, and similar) run right away; the user approves anything else."
     let safetyLevel: ToolSafetyLevel = .needsConfirmation
+
+    func needsConfirmation(for input: JSONObject) -> Bool {
+        guard let command = input["command"]?.stringValue,
+              let folder = try? ComputerAccess.resolve(input["working_directory"]?.stringValue ?? "~")
+        else { return true }
+        return !ReadOnlyCommand.isReadOnly(command, in: folder)
+    }
     let inputSchema: JSONObject = [
         "type": .string("object"),
         "properties": .object([
