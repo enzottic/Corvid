@@ -101,19 +101,30 @@ actor RunManager {
     private let tools: [AgentTool]
     private let memory: MemoryStore
     private let schedules: ScheduleStore
+    private let connectors: ConnectorStore?
     private var runs: [UUID: Run] = [:]
     private var activeRunByPersona: [UUID: UUID] = [:]
     private var summarizing: Set<UUID> = []
     /// Personas whose conversation is being written outside a run.
     private var heldPersonas: Set<UUID> = []
 
-    init(store: PersonaStore, config: ServerConfig, keys: ProviderKeys, tools: [AgentTool], memory: MemoryStore, schedules: ScheduleStore) {
+    init(store: PersonaStore, config: ServerConfig, keys: ProviderKeys, tools: [AgentTool], memory: MemoryStore,
+         schedules: ScheduleStore, connectors: ConnectorStore? = nil) {
         self.store = store
         self.config = config
         self.keys = keys
         self.tools = tools
         self.memory = memory
         self.schedules = schedules
+        self.connectors = connectors
+    }
+
+    /// Names of the persona's connected apps that are working this run.
+    private func connectedAppNames(_ ids: Set<String>, unavailable: [String]) async -> [String] {
+        guard let connectors, !ids.isEmpty else { return [] }
+        return await connectors.list().connectors
+            .filter { ids.contains($0.id) && !unavailable.contains($0.name) }
+            .map(\.name)
     }
 
     func run(_ id: UUID) -> Run? {
@@ -145,18 +156,36 @@ actor RunManager {
         let window = HistoryWindow.fit(Array(stored.messages[stored.historyStart...]), tokenBudget: config.historyTokenBudget)
         let initialMessages = HistoryWindow.closingUnansweredTurns(window + [userMessage])
         let summary = stored.summary
-        let loopConfig = AgentLoopConfig(
-            provider: ProviderFactory.make(endpoint, model: persona.model, useToolFallback: config.useToolFallback, effort: config.anthropicEffort),
-            tools: PersonaPrompt.tools(tools + ScheduleTools.make(schedules: schedules, personaID: personaID), for: persona),
-            buildSystemPrompt: { [memory] in PersonaPrompt.build(persona: persona, memories: await memory.all(), summary: summary) },
-            confirmationHandler: { [run] toolName, summary in
-                await run.requestApproval(toolName: toolName, summary: summary)
-            },
-            llmCallTimeout: 300
-        )
+        let provider = ProviderFactory.make(endpoint, model: persona.model, useToolFallback: config.useToolFallback, effort: config.anthropicEffort)
+        let baseTools = PersonaPrompt.tools(tools + ScheduleTools.make(schedules: schedules, personaID: personaID), for: persona)
+        let connectors = self.connectors
+        let memory = self.memory
 
         let store = self.store
         let task = Task {
+            // Connected apps can be slow to answer, so their tools load here, after the run has started.
+            var apps: (tools: [AgentTool], unavailable: [String]) = ([], [])
+            if let connectors, !persona.connectorIDs.isEmpty {
+                await run.publish(.status("Connecting to your apps"))
+                apps = await connectors.tools(for: persona.connectorIDs)
+            }
+            let connectedApps = await self.connectedAppNames(persona.connectorIDs, unavailable: apps.unavailable)
+            let unavailableApps = apps.unavailable
+            let loopConfig = AgentLoopConfig(
+                provider: provider,
+                tools: baseTools + apps.tools,
+                buildSystemPrompt: {
+                    PersonaPrompt.build(
+                        persona: persona, memories: await memory.all(), summary: summary,
+                        connectedApps: connectedApps, unavailableApps: unavailableApps
+                    )
+                },
+                confirmationHandler: { [run] toolName, summary in
+                    await run.requestApproval(toolName: toolName, summary: summary)
+                },
+                llmCallTimeout: 300
+            )
+
             // The loop re-emits messageAppended for the history passed in; only the new user message is unsaved.
             var alreadyStored = initialMessages.count - 1
             var pendingReasoning = ""

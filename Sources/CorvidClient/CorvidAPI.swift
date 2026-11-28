@@ -99,6 +99,35 @@ public final class CorvidAPI: Sendable {
         return try await decode(send(req))
     }
 
+    /// Connected apps, and the catalog of apps not added yet.
+    public func connectors() async throws -> ConnectorList {
+        try await get("api/connectors")
+    }
+
+    public func addConnector(_ body: AddConnectorRequest) async throws -> ConnectorInfo {
+        var req = request("POST", "api/connectors")
+        req.httpBody = try JSONEncoder.corvid.encode(body)
+        return try await decode(send(req))
+    }
+
+    public func removeConnector(_ id: String) async throws {
+        _ = try await send(request("DELETE", "api/connectors/\(id)"))
+    }
+
+    /// The page to sign in to an app on. It ends at `ConnectorSignIn.redirectURI`; pass that URL to `finishConnectorSignIn`.
+    public func startConnectorSignIn(_ id: String) async throws -> URL {
+        var req = request("POST", "api/connectors/\(id)/sign-in")
+        req.httpBody = try JSONEncoder.corvid.encode(StartConnectorSignInRequest())
+        let response: StartConnectorSignInResponse = try await decode(send(req))
+        return response.authorizationURL
+    }
+
+    public func finishConnectorSignIn(callbackURL: URL) async throws -> ConnectorInfo {
+        var req = request("POST", "api/connectors/sign-in/finish")
+        req.httpBody = try JSONEncoder.corvid.encode(FinishConnectorSignInRequest(callbackURL: callbackURL))
+        return try await decode(send(req))
+    }
+
     public func listPersonas() async throws -> [Persona] {
         try await get("api/personas")
     }

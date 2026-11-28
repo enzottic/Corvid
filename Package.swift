@@ -18,6 +18,7 @@ let package = Package(
         // APNs needs HTTP/2, which AsyncHTTPClient does the same way on macOS and Linux.
         .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.21.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),
+        .package(url: "https://github.com/apple/swift-http-types.git", from: "1.0.0"),
         // CryptoKit's API for Linux, where CryptoKit doesn't exist.
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
     ],
@@ -44,6 +45,8 @@ let package = Package(
             name: "CorvidServerTests",
             dependencies: [
                 "CorvidServer", "CorvidShared",
+                .product(name: "Hummingbird", package: "hummingbird"),
+                .product(name: "HTTPTypes", package: "swift-http-types"),
                 .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]

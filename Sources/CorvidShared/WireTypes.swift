@@ -71,6 +71,8 @@ public struct Persona: Codable, Sendable, Identifiable, Hashable {
     public var disabledCapabilities: Set<PersonaCapability>
     /// Opt-in capabilities the user turned on. Ones that aren't opt-in are ignored here.
     public var enabledCapabilities: Set<PersonaCapability>
+    /// Connected apps (by `ConnectorInfo.id`) this persona may use. Off until turned on.
+    public var connectorIDs: Set<String>
     public var updatedAt: Date
     public var preview: String?
     public var isPinned: Bool
@@ -78,7 +80,7 @@ public struct Persona: Codable, Sendable, Identifiable, Hashable {
     public init(
         id: UUID, name: String, instructions: String = "", avatar: AvatarStyle = .standard,
         providerID: String, model: String, disabledCapabilities: Set<PersonaCapability> = [],
-        enabledCapabilities: Set<PersonaCapability> = [],
+        enabledCapabilities: Set<PersonaCapability> = [], connectorIDs: Set<String> = [],
         updatedAt: Date, preview: String? = nil, isPinned: Bool = false
     ) {
         self.id = id
@@ -89,6 +91,7 @@ public struct Persona: Codable, Sendable, Identifiable, Hashable {
         self.model = model
         self.disabledCapabilities = disabledCapabilities
         self.enabledCapabilities = enabledCapabilities
+        self.connectorIDs = connectorIDs
         self.updatedAt = updatedAt
         self.preview = preview
         self.isPinned = isPinned
@@ -105,6 +108,7 @@ public struct Persona: Codable, Sendable, Identifiable, Hashable {
         disabledCapabilities = try container.decode(Set<PersonaCapability>.self, forKey: .disabledCapabilities)
         // Saved before opt-in capabilities existed.
         enabledCapabilities = try container.decodeIfPresent(Set<PersonaCapability>.self, forKey: .enabledCapabilities) ?? []
+        connectorIDs = try container.decodeIfPresent(Set<String>.self, forKey: .connectorIDs) ?? []
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         preview = try container.decodeIfPresent(String.self, forKey: .preview)
         isPinned = try container.decode(Bool.self, forKey: .isPinned)
@@ -129,11 +133,12 @@ public struct CreatePersonaRequest: Codable, Sendable {
     public var model: String?
     public var disabledCapabilities: Set<PersonaCapability>
     public var enabledCapabilities: Set<PersonaCapability>?
+    public var connectorIDs: Set<String>?
 
     public init(
         name: String, instructions: String = "", avatar: AvatarStyle = .standard,
         providerID: String? = nil, model: String? = nil, disabledCapabilities: Set<PersonaCapability> = [],
-        enabledCapabilities: Set<PersonaCapability> = []
+        enabledCapabilities: Set<PersonaCapability> = [], connectorIDs: Set<String> = []
     ) {
         self.name = name
         self.instructions = instructions
@@ -142,6 +147,7 @@ public struct CreatePersonaRequest: Codable, Sendable {
         self.model = model
         self.disabledCapabilities = disabledCapabilities
         self.enabledCapabilities = enabledCapabilities
+        self.connectorIDs = connectorIDs
     }
 }
 
@@ -154,13 +160,14 @@ public struct UpdatePersonaRequest: Codable, Sendable {
     public var model: String?
     public var disabledCapabilities: Set<PersonaCapability>?
     public var enabledCapabilities: Set<PersonaCapability>?
+    public var connectorIDs: Set<String>?
     public var isPinned: Bool?
 
     public init(
         name: String? = nil, instructions: String? = nil, avatar: AvatarStyle? = nil,
         providerID: String? = nil, model: String? = nil,
         disabledCapabilities: Set<PersonaCapability>? = nil, enabledCapabilities: Set<PersonaCapability>? = nil,
-        isPinned: Bool? = nil
+        connectorIDs: Set<String>? = nil, isPinned: Bool? = nil
     ) {
         self.name = name
         self.instructions = instructions
@@ -169,6 +176,7 @@ public struct UpdatePersonaRequest: Codable, Sendable {
         self.model = model
         self.disabledCapabilities = disabledCapabilities
         self.enabledCapabilities = enabledCapabilities
+        self.connectorIDs = connectorIDs
         self.isPinned = isPinned
     }
 }
@@ -478,4 +486,105 @@ public struct NotificationStatus: Codable, Sendable {
         self.isConfigured = isConfigured
         self.deviceCount = deviceCount
     }
+}
+
+// MARK: - Connected apps
+
+/// Where an app's sign-in page sends the browser back to, caught by the app's web sign-in sheet.
+public enum ConnectorSignIn {
+    public static let callbackScheme = "corvid"
+    public static let redirectURI = "corvid://oauth/callback"
+}
+
+/// An app or service connected to Corvid through its MCP server.
+public struct ConnectorInfo: Codable, Sendable, Identifiable, Hashable {
+    public enum Status: String, Codable, Sendable {
+        case connected
+        /// Never signed in, or the sign-in ran out and couldn't be renewed.
+        case needsSignIn
+        /// Signed in, but the server couldn't be reached or failed.
+        case unavailable
+    }
+
+    /// Short and stable, like "notion". Tool names start with it.
+    public var id: String
+    public var name: String
+    public var url: URL
+    public var status: Status
+    /// Why it's unavailable, when it is.
+    public var detail: String?
+    /// How many tools it offers, once known.
+    public var toolCount: Int?
+    /// The catalog entry it was added from, if any.
+    public var catalogID: String?
+
+    public init(id: String, name: String, url: URL, status: Status, detail: String? = nil, toolCount: Int? = nil, catalogID: String? = nil) {
+        self.id = id
+        self.name = name
+        self.url = url
+        self.status = status
+        self.detail = detail
+        self.toolCount = toolCount
+        self.catalogID = catalogID
+    }
+}
+
+/// An app Corvid knows how to connect to.
+public struct ConnectorCatalogEntry: Codable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var name: String
+    public var url: URL
+    public var summary: String
+
+    public init(id: String, name: String, url: URL, summary: String) {
+        self.id = id
+        self.name = name
+        self.url = url
+        self.summary = summary
+    }
+}
+
+/// Body of `GET /api/connectors`.
+public struct ConnectorList: Codable, Sendable, Hashable {
+    public var connectors: [ConnectorInfo]
+    public var catalog: [ConnectorCatalogEntry]
+
+    public init(connectors: [ConnectorInfo], catalog: [ConnectorCatalogEntry]) {
+        self.connectors = connectors
+        self.catalog = catalog
+    }
+}
+
+/// Body of `POST /api/connectors`: a catalog entry, or any MCP server by URL.
+public struct AddConnectorRequest: Codable, Sendable {
+    public var catalogID: String?
+    public var name: String?
+    public var url: URL?
+
+    public init(catalogID: String) {
+        self.catalogID = catalogID
+    }
+
+    public init(name: String, url: URL) {
+        self.name = name
+        self.url = url
+    }
+}
+
+/// Body of `POST /api/connectors/:id/sign-in`.
+public struct StartConnectorSignInRequest: Codable, Sendable {
+    public var redirectURI: String
+    public init(redirectURI: String = ConnectorSignIn.redirectURI) { self.redirectURI = redirectURI }
+}
+
+public struct StartConnectorSignInResponse: Codable, Sendable {
+    /// Open this in a web sign-in sheet; it ends at the redirect URI.
+    public var authorizationURL: URL
+    public init(authorizationURL: URL) { self.authorizationURL = authorizationURL }
+}
+
+/// Body of `POST /api/connectors/sign-in/finish`: the redirect URL the sign-in page ended at.
+public struct FinishConnectorSignInRequest: Codable, Sendable {
+    public var callbackURL: URL
+    public init(callbackURL: URL) { self.callbackURL = callbackURL }
 }

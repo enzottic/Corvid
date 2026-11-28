@@ -19,12 +19,14 @@ struct CorvidServer {
         let schedules = ScheduleStore(directory: config.dataDirectory)
         let apns = APNsCredentials.load(from: config.dataDirectory)
         let notifier = Notifier(directory: config.dataDirectory, credentials: apns)
-        let runs = RunManager(store: store, config: config, keys: keys, tools: tools, memory: memory, schedules: schedules)
+        let connectors = ConnectorStore(directory: config.dataDirectory)
+        let runs = RunManager(store: store, config: config, keys: keys, tools: tools, memory: memory, schedules: schedules, connectors: connectors)
         let scheduler = Scheduler(schedules: schedules, store: store, runs: runs, notifier: notifier)
         await scheduler.start()
 
         let router = buildRouter(Services(
-            config: config, store: store, runs: runs, memory: memory, keys: keys, search: search, schedules: schedules, notifier: notifier
+            config: config, store: store, runs: runs, memory: memory, keys: keys, search: search, schedules: schedules, notifier: notifier,
+            connectors: connectors
         ))
         let app = Application(
             router: router,

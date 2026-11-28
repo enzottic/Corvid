@@ -67,6 +67,9 @@ struct PersonaEditor: View {
     @State private var model: String?
     @State private var disabled: Set<PersonaCapability> = []
     @State private var enabled: Set<PersonaCapability> = []
+    @State private var connectorIDs: Set<String> = []
+    @State private var connectors: [ConnectorInfo]?
+    @State private var connectorsError: String?
     @State private var saving = false
     @State private var errorMessage: String?
     @State private var summary: String?
@@ -118,6 +121,34 @@ struct PersonaEditor: View {
                 Text("Can Use")
             }
 
+            Section {
+                if let connectors {
+                    if connectors.isEmpty {
+                        Text("Connect apps like Notion in Settings, then turn them on here.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(connectors) { connector in
+                        Toggle(isOn: Binding(
+                            get: { connectorIDs.contains(connector.id) },
+                            set: { on in if on { connectorIDs.insert(connector.id) } else { connectorIDs.remove(connector.id) } }
+                        )) {
+                            Text(connector.name)
+                            if connector.status != .connected {
+                                Text(connector.status == .needsSignIn ? "Needs signing in, in Settings." : "Can't be reached right now.")
+                            }
+                        }
+                    }
+                } else if let connectorsError {
+                    Text(connectorsError).font(.callout).foregroundStyle(.red)
+                } else {
+                    ProgressView()
+                }
+            } header: {
+                Text("Connected Apps")
+            } footer: {
+                Text("Changes in an app, like editing a page, wait for your OK.")
+            }
+
             if let persona {
                 ScheduleSection(personaID: persona.id)
             }
@@ -137,6 +168,13 @@ struct PersonaEditor: View {
             }
         }
         .formStyle(.grouped)
+        .task {
+            do {
+                connectors = try await connection.api.connectors().connectors
+            } catch {
+                connectorsError = error.localizedDescription
+            }
+        }
         .task {
             guard let persona else { return }
             summary = try? await connection.api.persona(persona.id).summary
@@ -244,6 +282,7 @@ struct PersonaEditor: View {
         model = persona.model
         disabled = persona.disabledCapabilities
         enabled = persona.enabledCapabilities
+        connectorIDs = persona.connectorIDs
     }
 
     private func save() async {
@@ -261,7 +300,8 @@ struct PersonaEditor: View {
                     providerID: modelChanged ? providerID : nil,
                     model: modelChanged ? model : nil,
                     disabledCapabilities: disabled,
-                    enabledCapabilities: enabled
+                    enabledCapabilities: enabled,
+                    connectorIDs: connectorIDs
                 ))
             } else {
                 result = try await personaList.create(CreatePersonaRequest(
@@ -271,7 +311,8 @@ struct PersonaEditor: View {
                     providerID: providerID,
                     model: model,
                     disabledCapabilities: disabled,
-                    enabledCapabilities: enabled
+                    enabledCapabilities: enabled,
+                    connectorIDs: connectorIDs
                 ))
             }
             saved(result)

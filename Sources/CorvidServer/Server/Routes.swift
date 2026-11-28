@@ -23,6 +23,7 @@ struct Services: Sendable {
     let search: SearchSettings
     let schedules: ScheduleStore
     let notifier: Notifier
+    let connectors: ConnectorStore
 }
 
 func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
@@ -35,6 +36,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     let search = services.search
     let schedules = services.schedules
     let notifier = services.notifier
+    let connectors = services.connectors
 
     router.get("health") { _, _ in "ok" }
 
@@ -90,6 +92,38 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
             throw HTTPError(.internalServerError, message: "Couldn't save the choice on the server.")
         }
         return try jsonResponse(await search.info())
+    }
+
+    api.get("connectors") { _, _ in
+        try jsonResponse(await connectors.list())
+    }
+
+    api.post("connectors") { request, context in
+        let body = try await request.decode(as: AddConnectorRequest.self, context: context)
+        return try await connectorCall { try jsonResponse(await connectors.add(body), status: .created) }
+    }
+
+    api.delete("connectors/:id") { _, context in
+        let id = try context.parameters.require("id")
+        return try await connectorCall {
+            try await connectors.remove(id)
+            await store.removeConnector(id)
+            return Response(status: .noContent)
+        }
+    }
+
+    api.post("connectors/:id/sign-in") { request, context in
+        let id = try context.parameters.require("id")
+        let body = try await request.decode(as: StartConnectorSignInRequest.self, context: context)
+        return try await connectorCall {
+            let url = try await connectors.startSignIn(id, redirectURI: body.redirectURI)
+            return try jsonResponse(StartConnectorSignInResponse(authorizationURL: url))
+        }
+    }
+
+    api.post("connectors/sign-in/finish") { request, context in
+        let body = try await request.decode(as: FinishConnectorSignInRequest.self, context: context)
+        return try await connectorCall { try jsonResponse(await connectors.finishSignIn(callbackURL: body.callbackURL)) }
     }
 
     api.get("memory") { _, _ in
@@ -197,7 +231,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         let id = try uuidParameter(context)
         let changes = try await request.decode(as: UpdatePersonaRequest.self, context: context)
         let changesModel = changes.providerID != nil || changes.model != nil
-        let changesBehavior = changesModel || changes.instructions != nil || changes.disabledCapabilities != nil || changes.enabledCapabilities != nil || changes.name != nil
+        let changesBehavior = changesModel || changes.instructions != nil || changes.disabledCapabilities != nil || changes.enabledCapabilities != nil || changes.connectorIDs != nil || changes.name != nil
         if changesModel {
             guard let providerID = changes.providerID, changes.model != nil else {
                 throw HTTPError(.badRequest, message: "Send providerID and model together.")
@@ -297,6 +331,23 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     }
 
     return router
+}
+
+/// Turns connector errors into HTTP errors the app shows as they are.
+private func connectorCall(_ body: () async throws -> Response) async throws -> Response {
+    do {
+        return try await body()
+    } catch ConnectorError.unknownConnector {
+        throw HTTPError(.notFound, message: ConnectorError.unknownConnector.localizedDescription)
+    } catch let error as ConnectorError {
+        throw HTTPError(.badRequest, message: error.localizedDescription)
+    } catch let error as OAuthError {
+        throw HTTPError(.badGateway, message: error.localizedDescription)
+    } catch let error as MCPError {
+        throw HTTPError(.badGateway, message: error.localizedDescription)
+    } catch let error as URLError {
+        throw HTTPError(.badGateway, message: "Couldn't reach the app's server: \(error.localizedDescription)")
+    }
 }
 
 private func setSearchKey(_ key: String?, provider id: String, in search: SearchSettings) async throws {
