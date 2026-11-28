@@ -2,6 +2,7 @@ import CorvidShared
 import Foundation
 import HTTPTypes
 import Hummingbird
+import HummingbirdTesting
 import NIOCore
 import SwiftAgentCore
 import XCTest
@@ -55,6 +56,39 @@ final class OAuthTests: XCTestCase {
         XCTAssertFalse(OAuth.isResource("https://mcp.notion.com/other", for: mcp))
         XCTAssertFalse(OAuth.isResource("https://mcp.notion.com/mc", for: mcp))
         XCTAssertFalse(OAuth.isResource("http://mcp.notion.com/mcp", for: mcp))
+    }
+
+    func testServerCallbackURL() {
+        XCTAssertEqual(ConnectorSignIn.serverCallbackURL(for: URL(string: "http://127.0.0.1:8080")!).absoluteString, "http://localhost:8080/oauth/callback")
+        XCTAssertEqual(ConnectorSignIn.serverCallbackURL(for: URL(string: "https://mac.tail1.ts.net/")!).absoluteString, "https://mac.tail1.ts.net/oauth/callback")
+        XCTAssertEqual(ConnectorSignIn.serverCallbackURL(for: URL(string: "https://host/corvid?x=1")!).absoluteString, "https://host/corvid/oauth/callback")
+    }
+
+    func testQueryParsingDecodesPlusAndEscapes() {
+        let items = OAuth.parseQuery("code=4%2F0Abc&error_description=The+user+said+no&bad=%zz&empty")
+        XCTAssertEqual(items.map(\.name), ["code", "error_description", "bad", "empty"])
+        XCTAssertEqual(items.map(\.value), ["4/0Abc", "The user said no", "%zz", ""])
+    }
+
+    func testConnectorTypesFromOlderServersDecode() throws {
+        let info = try JSONDecoder().decode(ConnectorInfo.self, from: Data(#"{"id":"notion","name":"Notion","url":"https://mcp.notion.com/mcp","status":"connected"}"#.utf8))
+        XCTAssertFalse(info.signsInThroughServer)
+        let entry = try JSONDecoder().decode(ConnectorCatalogEntry.self, from: Data(#"{"id":"notion","name":"Notion","url":"https://mcp.notion.com/mcp","summary":""}"#.utf8))
+        XCTAssertFalse(entry.hasOAuthClient)
+        XCTAssertNil(entry.oauthClientSetup)
+    }
+
+    func testOldSavedClientsDecode() throws {
+        let client = try JSONDecoder().decode(OAuthClient.self, from: Data(#"{"clientID":"a","redirectURI":"corvid://oauth/callback"}"#.utf8))
+        XCTAssertFalse(client.isUserProvided)
+    }
+
+    func testGoogleAppsAskForTheirOwnScopesAndOfflineAccess() {
+        let gmail = ConnectorCatalog.all.first { $0.entry.id == "gmail" }
+        XCTAssertEqual(gmail?.entry.url.absoluteString, "https://gmailmcp.googleapis.com/mcp/v1self")
+        XCTAssertEqual(gmail?.authorizationParameters["access_type"], "offline")
+        XCTAssertTrue(gmail?.requiresSignIn ?? false)
+        XCTAssertEqual(gmail?.entry.oauthClientSetup?.group, ConnectorCatalog.all.first { $0.entry.id == "google_drive" }?.entry.oauthClientSetup?.group)
     }
 
     func testWellKnownURLsTryThePathFirst() {
@@ -241,7 +275,7 @@ final class ConnectorStoreTests: XCTestCase {
 
     func testCatalogAppsAreTrustedToMarkReadOnlyTools() async throws {
         let entry = ConnectorCatalogEntry(id: "wiki", name: "Wiki", url: baseURL.appendingPathComponent("mcp"), summary: "")
-        let store = ConnectorStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), catalog: [entry])
+        let store = ConnectorStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), catalog: [CatalogApp(entry: entry)])
         _ = try await store.add(AddConnectorRequest(catalogID: "wiki"))
         try await signIn(store, "wiki")
         let tools = await store.tools().tools
@@ -321,6 +355,137 @@ final class ConnectorStoreTests: XCTestCase {
         XCTAssertEqual(shared.tools.map(\.name), ["docs__create_page", "docs__search", "wiki__create_page", "wiki__search"])
     }
 
+    /// Like Google: no self-registration, so the user brings a client, shared by apps in its group.
+    func testAppsSignInWithTheUsersOwnClient() async throws {
+        await fake.setRegistration(false)
+        await fake.setOpen(true) // Like Google, it lists tools without a token, so the probe can't tell.
+        let setup = OAuthClientSetup(group: "fake", setupURL: URL(string: "https://example.com/setup")!, instructions: "")
+        let mcp = baseURL.appendingPathComponent("mcp")
+        let catalog = [
+            CatalogApp(entry: ConnectorCatalogEntry(id: "mail", name: "Mail", url: mcp, summary: "", oauthClientSetup: setup),
+                       scopes: ["read", "write"], authorizationParameters: ["access_type": "offline"], requiresSignIn: true),
+            CatalogApp(entry: ConnectorCatalogEntry(id: "files", name: "Files", url: mcp, summary: "", oauthClientSetup: setup),
+                       requiresSignIn: true),
+        ]
+        let store = ConnectorStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), catalog: catalog)
+
+        do {
+            _ = try await store.add(AddConnectorRequest(catalogID: "mail"))
+            XCTFail("Expected a client to be asked for")
+        } catch ConnectorError.needsOAuthClient {}
+
+        let added = try await store.add(AddConnectorRequest(catalogID: "mail", oauthClientID: " client-1 ", oauthClientSecret: "s3cret"))
+        XCTAssertEqual(added.status, .needsSignIn)
+        XCTAssertTrue(added.signsInThroughServer)
+        let catalogNow = await store.list().catalog
+        XCTAssertEqual(catalogNow.map(\.id), ["files"])
+        XCTAssertTrue(catalogNow[0].hasOAuthClient)
+
+        await fake.setOpen(false)
+        let redirect = "https://corvid.example.ts.net/oauth/callback"
+        await fake.expectRedirect(redirect)
+        let authorize = try await store.startSignIn("mail", redirectURI: redirect)
+        let query = URLComponents(url: authorize, resolvingAgainstBaseURL: false)!.queryItems!
+        func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+        XCTAssertEqual(value("client_id"), "client-1")
+        XCTAssertEqual(value("redirect_uri"), redirect)
+        XCTAssertEqual(value("scope"), "read write")
+        XCTAssertEqual(value("access_type"), "offline")
+        await fake.expectChallenge(value("code_challenge")!)
+        await fake.expectSecret("s3cret")
+
+        let signedIn = try await store.finishSignIn(query: [
+            URLQueryItem(name: "state", value: value("state")), URLQueryItem(name: "code", value: "the-code"),
+        ])
+        XCTAssertEqual(signedIn.status, .connected)
+
+        // The second app in the group reuses the client.
+        let files = try await store.add(AddConnectorRequest(catalogID: "files"))
+        XCTAssertEqual(files.status, .needsSignIn)
+        let filesSignIn = try await store.startSignIn("files", redirectURI: redirect)
+        XCTAssertEqual(URLComponents(url: filesSignIn, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "client_id" }?.value, "client-1")
+    }
+
+    private func userClientStore() async throws -> ConnectorStore {
+        await fake.setRegistration(false)
+        let setup = OAuthClientSetup(group: "fake", setupURL: URL(string: "https://example.com/setup")!, instructions: "")
+        let mcp = baseURL.appendingPathComponent("mcp")
+        let catalog = [
+            CatalogApp(entry: ConnectorCatalogEntry(id: "mail", name: "Mail", url: mcp, summary: "", oauthClientSetup: setup), requiresSignIn: true),
+            CatalogApp(entry: ConnectorCatalogEntry(id: "files", name: "Files", url: mcp, summary: "", oauthClientSetup: setup), requiresSignIn: true),
+        ]
+        let store = ConnectorStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), catalog: catalog)
+        _ = try await store.add(AddConnectorRequest(catalogID: "mail", oauthClientID: "client-1", oauthClientSecret: "s3cret"))
+        await fake.expectSecret("s3cret")
+        return store
+    }
+
+    func testEachSignInKeepsItsOwnRedirect() async throws {
+        let store = try await userClientStore()
+        let mac = "http://localhost:8080/oauth/callback"
+        let first = try await store.startSignIn("mail", redirectURI: mac)
+        // Another device starts one too, with its own address, before the first finishes.
+        _ = try await store.startSignIn("mail", redirectURI: "https://mac.tailnet.ts.net/oauth/callback")
+        let query = URLComponents(url: first, resolvingAgainstBaseURL: false)!.queryItems!
+        await fake.expectChallenge(query.first { $0.name == "code_challenge" }!.value!)
+        await fake.expectRedirect(mac)
+        let info = try await store.finishSignIn(query: [
+            URLQueryItem(name: "state", value: query.first { $0.name == "state" }!.value), URLQueryItem(name: "code", value: "the-code"),
+        ])
+        XCTAssertEqual(info.status, .connected)
+    }
+
+    func testAnotherClientCanReplaceTheSavedOne() async throws {
+        let store = try await userClientStore()
+        _ = try await store.add(AddConnectorRequest(catalogID: "files", oauthClientID: "client-2"))
+        let url = try await store.startSignIn("files", redirectURI: "http://localhost/oauth/callback")
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "client_id" }?.value, "client-2")
+    }
+
+    func testCallbackRouteFinishesSignInWithoutTheAPIToken() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let connectors = try await userClientStore()
+        let config = ServerConfig.fromEnvironment(["CORVID_DATA_DIR": directory.path, "CORVID_TOKEN": "api-token"])
+        let personas = PersonaStore(directory: directory)
+        let memory = MemoryStore(directory: directory)
+        let schedules = ScheduleStore(directory: directory)
+        let keys = ProviderKeys(endpoints: config.providers, directory: directory)
+        let services = Services(
+            config: config, store: personas,
+            runs: RunManager(store: personas, config: config, keys: keys, tools: [], memory: memory, schedules: schedules, connectors: connectors),
+            memory: memory, keys: keys, search: SearchSettings(directory: directory), schedules: schedules,
+            notifier: Notifier(directory: directory, credentials: nil), connectors: connectors
+        )
+        let redirect = "http://localhost:8080/oauth/callback"
+        await fake.expectRedirect(redirect)
+        let first = URLComponents(url: try await connectors.startSignIn("mail", redirectURI: redirect), resolvingAgainstBaseURL: false)!.queryItems!
+        await fake.expectChallenge(first.first { $0.name == "code_challenge" }!.value!)
+        let firstState = first.first { $0.name == "state" }!.value!
+        let denied = URLComponents(url: try await connectors.startSignIn("mail", redirectURI: redirect), resolvingAgainstBaseURL: false)!.queryItems!
+        let deniedState = denied.first { $0.name == "state" }!.value!
+
+        let app = Application(router: buildRouter(services))
+        try await app.test(.router) { client in
+            try await client.execute(uri: "/oauth/callback?state=nope&code=x", method: .get) { response in
+                XCTAssertEqual(response.status, .found)
+                XCTAssertTrue(response.headers[.location]?.hasPrefix("corvid://oauth/callback?error=") ?? false)
+            }
+            try await client.execute(uri: "/oauth/callback?state=\(deniedState)&error=access_denied&error_description=The+user+said+no", method: .get) { response in
+                XCTAssertEqual(response.headers[.location], "corvid://oauth/callback?error=Sign-in%20didn't%20finish:%20The%20user%20said%20no")
+            }
+            try await client.execute(uri: "/oauth/callback?state=\(firstState)&code=the-code", method: .get) { response in
+                XCTAssertEqual(response.status, .found)
+                XCTAssertEqual(response.headers[.location], "corvid://oauth/callback?connector=mail")
+            }
+            // The API itself still needs the token.
+            try await client.execute(uri: "/api/connectors", method: .get) { response in
+                XCTAssertEqual(response.status, .unauthorized)
+            }
+        }
+        let status = await connectors.info("mail")?.status
+        XCTAssertEqual(status, .connected)
+    }
+
     func testServersWithoutSignInConnectStraightAway() async throws {
         await fake.setOpen(true)
         let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
@@ -350,6 +515,9 @@ actor FakeMCPServer {
     private var refreshAllowed = true
     private var tokenServerDown = false
     private var collidingTools = false
+    private var registrationEnabled = true
+    private var expectedRedirect = ConnectorSignIn.redirectURI
+    private var expectedSecret: String?
     private(set) var initializeCount = 0
     private(set) var refreshCount = 0
 
@@ -359,6 +527,10 @@ actor FakeMCPServer {
     func revokeEverything() { refreshAllowed = false }
     func setTokenServerDown(_ down: Bool) { tokenServerDown = down }
     func addCollidingTools() { collidingTools = true }
+    func setRegistration(_ enabled: Bool) { registrationEnabled = enabled }
+    func expectRedirect(_ uri: String) { expectedRedirect = uri }
+    func expectSecret(_ secret: String) { expectedSecret = secret }
+    var hasRegistration: Bool { registrationEnabled }
 
     /// Stops taking the current access token, as if it ran out early.
     func rotateToken() {
@@ -375,12 +547,13 @@ actor FakeMCPServer {
         }
         router.get(".well-known/oauth-authorization-server") { _, _ in
             let origin = await self.origin.absoluteString
-            return Self.json([
+            var metadata: JSONObject = [
                 "issuer": .string(origin),
                 "authorization_endpoint": .string(origin + "/authorize"),
                 "token_endpoint": .string(origin + "/token"),
-                "registration_endpoint": .string(origin + "/register"),
-            ])
+            ]
+            if await self.hasRegistration { metadata["registration_endpoint"] = .string(origin + "/register") }
+            return Self.json(metadata)
         }
         router.post("register") { request, _ in
             let body = try await JSONDecoder().decode(JSONValue.self, from: Data(buffer: request.body.collect(upTo: 1 << 16)))
@@ -408,13 +581,14 @@ actor FakeMCPServer {
 
     private func token(_ fields: [String: String]) -> Response {
         if tokenServerDown { return Response(status: .serviceUnavailable) }
-        guard fields["client_id"] == "client-1", fields["resource"] == origin.appendingPathComponent("mcp").absoluteString else {
+        guard fields["client_id"] == "client-1", fields["resource"] == origin.appendingPathComponent("mcp").absoluteString,
+              fields["client_secret"] == expectedSecret else {
             return Self.json(["error": .string("invalid_client")], status: .badRequest)
         }
         switch fields["grant_type"] {
         case "authorization_code":
             guard fields["code"] == "the-code", let verifier = fields["code_verifier"],
-                  OAuth.challenge(for: verifier) == challenge, fields["redirect_uri"] == ConnectorSignIn.redirectURI else {
+                  OAuth.challenge(for: verifier) == challenge, fields["redirect_uri"] == expectedRedirect else {
                 return Self.json(["error": .string("invalid_grant")], status: .badRequest)
             }
         case "refresh_token":

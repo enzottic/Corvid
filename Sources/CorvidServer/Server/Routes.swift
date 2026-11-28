@@ -40,6 +40,21 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
 
     router.get("health") { _, _ in "ok" }
 
+    // Where sign-in servers that only return to https (or localhost) addresses, like Google's, send the browser.
+    // It has no bearer token, as the redirect can't carry one: the single-use `state` from the sign-in it started
+    // is what ties it to the user. It finishes the sign-in, then hands the browser back to the app.
+    router.get(RouterPath(ConnectorSignIn.serverCallbackPath)) { request, _ in
+        let items = OAuth.parseQuery(request.uri.query ?? "")
+        var back = URLComponents(string: ConnectorSignIn.redirectURI)!
+        do {
+            let info = try await connectors.finishSignIn(query: items)
+            back.queryItems = [URLQueryItem(name: "connector", value: info.id)]
+        } catch {
+            back.queryItems = [URLQueryItem(name: "error", value: error.localizedDescription)]
+        }
+        return Response(status: .found, headers: [.location: back.url!.absoluteString])
+    }
+
     let api = router.group("api")
     if let token = config.token {
         api.add(middleware: BearerAuthMiddleware(token: token))

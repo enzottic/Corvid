@@ -115,9 +115,9 @@ public final class CorvidAPI: Sendable {
     }
 
     /// The page to sign in to an app on. It ends at `ConnectorSignIn.redirectURI`; pass that URL to `finishConnectorSignIn`.
-    public func startConnectorSignIn(_ id: String) async throws -> URL {
+    public func startConnectorSignIn(_ id: String, redirectURI: String = ConnectorSignIn.redirectURI) async throws -> URL {
         var req = request("POST", "api/connectors/\(id)/sign-in")
-        req.httpBody = try JSONEncoder.corvid.encode(StartConnectorSignInRequest())
+        req.httpBody = try JSONEncoder.corvid.encode(StartConnectorSignInRequest(redirectURI: redirectURI))
         let response: StartConnectorSignInResponse = try await decode(send(req))
         return response.authorizationURL
     }

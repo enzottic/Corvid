@@ -25,6 +25,24 @@ struct OAuthClient: Codable, Sendable, Equatable {
     var clientID: String
     var clientSecret: String?
     var redirectURI: String
+    /// The user made this client themselves (for servers like Google's that don't let Corvid register).
+    var isUserProvided: Bool
+
+    init(clientID: String, clientSecret: String?, redirectURI: String, isUserProvided: Bool = false) {
+        self.clientID = clientID
+        self.clientSecret = clientSecret
+        self.redirectURI = redirectURI
+        self.isUserProvided = isUserProvided
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        clientID = try container.decode(String.self, forKey: .clientID)
+        clientSecret = try container.decodeIfPresent(String.self, forKey: .clientSecret)
+        redirectURI = try container.decode(String.self, forKey: .redirectURI)
+        // Saved before users could bring their own clients.
+        isUserProvided = try container.decodeIfPresent(Bool.self, forKey: .isUserProvided) ?? false
+    }
 }
 
 struct OAuthTokens: Codable, Sendable, Equatable {
@@ -49,7 +67,7 @@ enum OAuthError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noMetadata(let url): return "Couldn't find how to sign in to \(url.host() ?? url.absoluteString)."
-        case .noRegistration: return "This app's sign-in server doesn't let Corvid register itself, so it can't be connected yet."
+        case .noRegistration: return "This app's sign-in server doesn't let Corvid register itself. Remove it and add it again with your own OAuth client ID and secret."
         case .tokenRequestFailed(_, let body): return "Sign-in failed: \(Self.oauthMessage(body) ?? "the server turned the request down.")"
         case .badTokenResponse: return "Sign-in failed: the server's reply had no access token."
         case .mismatchedResource(let resource): return "Sign-in stopped: the server's sign-in details are for a different server (\(resource))."
@@ -65,6 +83,19 @@ enum OAuthError: LocalizedError {
 /// OAuth 2.1 as the MCP spec uses it: discovery from the server's metadata, dynamic client registration,
 /// the authorization code flow with PKCE, and refresh tokens.
 enum OAuth {
+    /// The fields of a URL query, decoded the way browsers send them: `+` is a space, then percent-escapes.
+    /// Malformed escapes are kept as they are rather than dropped.
+    static func parseQuery(_ query: String) -> [URLQueryItem] {
+        query.split(separator: "&").map { pair in
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            func decode(_ raw: Substring) -> String {
+                let spaced = raw.replacingOccurrences(of: "+", with: " ")
+                return spaced.removingPercentEncoding ?? spaced
+            }
+            return URLQueryItem(name: decode(parts[0]), value: parts.count > 1 ? decode(parts[1]) : "")
+        }
+    }
+
     /// The `resource_metadata` and `scope` parameters of a `WWW-Authenticate: Bearer …` header.
     static func parseChallenge(_ header: String?) -> (resourceMetadata: URL?, scope: String?) {
         guard let header else { return (nil, nil) }
@@ -105,9 +136,6 @@ enum OAuth {
             }
             if let first = metadata["authorization_servers"]?.arrayValue?.first?.stringValue, let url = URL(string: first) {
                 authServer = url
-            }
-            if scope == nil, let scopes = metadata["scopes_supported"]?.arrayValue?.compactMap(\.stringValue), !scopes.isEmpty {
-                scope = scopes.joined(separator: " ")
             }
             break
         }
@@ -177,7 +205,8 @@ enum OAuth {
             .replacingOccurrences(of: "=", with: "")
     }
 
-    static func authorizationURL(server: OAuthServerInfo, client: OAuthClient, state: String, challenge: String) -> URL {
+    static func authorizationURL(server: OAuthServerInfo, client: OAuthClient, state: String, challenge: String,
+                                 extraParameters: [String: String] = [:]) -> URL {
         var components = URLComponents(url: server.authorizationEndpoint, resolvingAgainstBaseURL: false)!
         var items = components.queryItems ?? []
         items += [
@@ -190,6 +219,7 @@ enum OAuth {
             URLQueryItem(name: "resource", value: server.resource),
         ]
         if let scope = server.scope { items.append(URLQueryItem(name: "scope", value: scope)) }
+        items += extraParameters.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         components.queryItems = items
         return components.url!
     }

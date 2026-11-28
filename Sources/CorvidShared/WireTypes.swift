@@ -486,6 +486,38 @@ public struct NotificationStatus: Codable, Sendable {
 public enum ConnectorSignIn {
     public static let callbackScheme = "corvid"
     public static let redirectURI = "corvid://oauth/callback"
+
+    /// The server's own sign-in return page, for sign-in servers that only send browsers back to https
+    /// (or localhost) addresses, like Google's. It finishes the sign-in, then sends the browser on to
+    /// `redirectURI` with `connector` (or `error`) set, which closes the app's sign-in sheet.
+    public static let serverCallbackPath = "oauth/callback"
+
+    /// The address of `serverBaseURL`'s return page, as it has to be registered with the sign-in server.
+    /// 127.0.0.1 becomes localhost, the only plain-http host Google takes.
+    public static func serverCallbackURL(for serverBaseURL: URL) -> URL {
+        var components = URLComponents(url: serverBaseURL, resolvingAgainstBaseURL: false)!
+        if components.host == "127.0.0.1" || components.host == "::1" { components.host = "localhost" }
+        components.query = nil
+        components.fragment = nil
+        let base = components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path
+        components.path = base + "/" + serverCallbackPath
+        return components.url!
+    }
+}
+
+/// How to make the OAuth client an app needs, for sign-in servers that don't let Corvid register itself.
+public struct OAuthClientSetup: Codable, Sendable, Hashable {
+    /// Apps in the same group, like Gmail and Google Drive, share one client.
+    public var group: String
+    /// Where to create the client.
+    public var setupURL: URL
+    public var instructions: String
+
+    public init(group: String, setupURL: URL, instructions: String) {
+        self.group = group
+        self.setupURL = setupURL
+        self.instructions = instructions
+    }
 }
 
 /// An app or service connected to Corvid through its MCP server.
@@ -509,8 +541,11 @@ public struct ConnectorInfo: Codable, Sendable, Identifiable, Hashable {
     public var toolCount: Int?
     /// The catalog entry it was added from, if any.
     public var catalogID: String?
+    /// Sign-in uses the user's own OAuth client and comes back through the server's return page.
+    public var signsInThroughServer: Bool
 
-    public init(id: String, name: String, url: URL, status: Status, detail: String? = nil, toolCount: Int? = nil, catalogID: String? = nil) {
+    public init(id: String, name: String, url: URL, status: Status, detail: String? = nil, toolCount: Int? = nil,
+                catalogID: String? = nil, signsInThroughServer: Bool = false) {
         self.id = id
         self.name = name
         self.url = url
@@ -518,6 +553,20 @@ public struct ConnectorInfo: Codable, Sendable, Identifiable, Hashable {
         self.detail = detail
         self.toolCount = toolCount
         self.catalogID = catalogID
+        self.signsInThroughServer = signsInThroughServer
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        url = try container.decode(URL.self, forKey: .url)
+        status = try container.decode(Status.self, forKey: .status)
+        detail = try container.decodeIfPresent(String.self, forKey: .detail)
+        toolCount = try container.decodeIfPresent(Int.self, forKey: .toolCount)
+        catalogID = try container.decodeIfPresent(String.self, forKey: .catalogID)
+        // Sent by servers from before users could bring their own OAuth clients.
+        signsInThroughServer = try container.decodeIfPresent(Bool.self, forKey: .signsInThroughServer) ?? false
     }
 }
 
@@ -527,12 +576,29 @@ public struct ConnectorCatalogEntry: Codable, Sendable, Identifiable, Hashable {
     public var name: String
     public var url: URL
     public var summary: String
+    /// Set when the user has to bring their own OAuth client to connect it.
+    public var oauthClientSetup: OAuthClientSetup?
+    /// The server already has a client for this entry's group, so it can connect without asking for one.
+    public var hasOAuthClient: Bool
 
-    public init(id: String, name: String, url: URL, summary: String) {
+    public init(id: String, name: String, url: URL, summary: String, oauthClientSetup: OAuthClientSetup? = nil, hasOAuthClient: Bool = false) {
         self.id = id
         self.name = name
         self.url = url
         self.summary = summary
+        self.oauthClientSetup = oauthClientSetup
+        self.hasOAuthClient = hasOAuthClient
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        url = try container.decode(URL.self, forKey: .url)
+        summary = try container.decode(String.self, forKey: .summary)
+        // Sent by servers from before users could bring their own OAuth clients.
+        oauthClientSetup = try container.decodeIfPresent(OAuthClientSetup.self, forKey: .oauthClientSetup)
+        hasOAuthClient = try container.decodeIfPresent(Bool.self, forKey: .hasOAuthClient) ?? false
     }
 }
 
@@ -552,14 +618,21 @@ public struct AddConnectorRequest: Codable, Sendable {
     public var catalogID: String?
     public var name: String?
     public var url: URL?
+    /// The user's own OAuth client, for sign-in servers that don't let Corvid register itself.
+    public var oauthClientID: String?
+    public var oauthClientSecret: String?
 
-    public init(catalogID: String) {
+    public init(catalogID: String, oauthClientID: String? = nil, oauthClientSecret: String? = nil) {
         self.catalogID = catalogID
+        self.oauthClientID = oauthClientID
+        self.oauthClientSecret = oauthClientSecret
     }
 
-    public init(name: String, url: URL) {
+    public init(name: String, url: URL, oauthClientID: String? = nil, oauthClientSecret: String? = nil) {
         self.name = name
         self.url = url
+        self.oauthClientID = oauthClientID
+        self.oauthClientSecret = oauthClientSecret
     }
 }
 

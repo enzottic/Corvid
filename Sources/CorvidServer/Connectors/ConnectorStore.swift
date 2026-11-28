@@ -5,12 +5,65 @@ import SwiftAgentCore
 import FoundationNetworking
 #endif
 
+/// An app in the catalog, with what the server needs to sign in to it.
+struct CatalogApp: Sendable {
+    var entry: ConnectorCatalogEntry
+    /// Scopes to ask for, in place of everything the server's metadata lists.
+    var scopes: [String]?
+    /// Extra parameters for the sign-in page, like Google's `access_type=offline`.
+    var authorizationParameters: [String: String] = [:]
+    /// The server answers some calls without a token, so the first probe can't tell that it needs signing in.
+    var requiresSignIn = false
+}
+
 /// Apps Corvid knows how to connect to. Anything else can be added by its MCP server's URL.
 enum ConnectorCatalog {
-    static let all: [ConnectorCatalogEntry] = [
-        ConnectorCatalogEntry(
+    static let googleClientSetup = OAuthClientSetup(
+        group: "google",
+        setupURL: URL(string: "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true")!,
+        instructions: """
+        Google needs your own OAuth client. Open Google Cloud's personal setup, which makes a client only your Google \
+        account can use. Keep "Use this client for an AI-powered agent" on, add the redirect address below as an \
+        authorized redirect URI, then paste the client ID and secret here. Gmail and Google Drive share it.
+        """
+    )
+
+    /// Google's servers return a refresh token only for offline access, and again only if consent is asked for.
+    private static let googleParameters = ["access_type": "offline", "prompt": "consent"]
+
+    // Google's `mcp/v1self` endpoints: the `mcp/v1` ones need form elicitation, which Corvid doesn't do yet.
+    static let all: [CatalogApp] = [
+        CatalogApp(entry: ConnectorCatalogEntry(
             id: "notion", name: "Notion", url: URL(string: "https://mcp.notion.com/mcp")!,
             summary: "Search, read and edit pages and databases in your workspace."
+        )),
+        CatalogApp(
+            entry: ConnectorCatalogEntry(
+                id: "gmail", name: "Gmail", url: URL(string: "https://gmailmcp.googleapis.com/mcp/v1self")!,
+                summary: "Search and read mail, write drafts, and label, archive or trash messages.",
+                oauthClientSetup: googleClientSetup
+            ),
+            scopes: [
+                "https://www.googleapis.com/auth/gmail.readonly",
+                "https://www.googleapis.com/auth/gmail.compose",
+                "https://www.googleapis.com/auth/gmail.modify",
+                "https://www.googleapis.com/auth/gmail.settings.basic",
+            ],
+            authorizationParameters: googleParameters,
+            requiresSignIn: true
+        ),
+        CatalogApp(
+            entry: ConnectorCatalogEntry(
+                id: "google_drive", name: "Google Drive", url: URL(string: "https://drivemcp.googleapis.com/mcp/v1self")!,
+                summary: "Search and read your files, and create or update files Corvid makes.",
+                oauthClientSetup: googleClientSetup
+            ),
+            scopes: [
+                "https://www.googleapis.com/auth/drive.readonly",
+                "https://www.googleapis.com/auth/drive.file",
+            ],
+            authorizationParameters: googleParameters,
+            requiresSignIn: true
         ),
     ]
 }
@@ -24,6 +77,7 @@ enum ConnectorError: LocalizedError {
     case signInExpired
     case signInDenied(String)
     case noSignInNeeded
+    case needsOAuthClient(String)
 
     var errorDescription: String? {
         switch self {
@@ -35,6 +89,7 @@ enum ConnectorError: LocalizedError {
         case .signInExpired: return "That sign-in took too long. Try again."
         case .signInDenied(let reason): return "Sign-in didn't finish: \(reason)"
         case .noSignInNeeded: return "This app doesn't need signing in."
+        case .needsOAuthClient(let name): return "\(name) needs your own OAuth client. Paste its client ID and secret."
         }
     }
 }
@@ -60,11 +115,14 @@ actor ConnectorStore {
     private struct PendingSignIn {
         var connectorID: String
         var verifier: String
+        /// Where this sign-in returns to. The token request has to name the same address, and a later sign-in
+        /// (from another device, say) may have changed the client's saved one.
+        var redirectURI: String
         var startedAt: Date
     }
 
     private let directory: URL
-    private let catalog: [ConnectorCatalogEntry]
+    private let catalog: [CatalogApp]
     private let session: URLSession
     private var connectors: [StoredConnector] = []
     private var clients: [String: MCPClient] = [:]
@@ -76,7 +134,7 @@ actor ConnectorStore {
     /// One refresh at a time per connector: servers that rotate refresh tokens reject the second.
     private var refreshes: [String: Task<OAuthTokens, Error>] = [:]
 
-    init(directory: URL, catalog: [ConnectorCatalogEntry] = ConnectorCatalog.all, session: URLSession = .shared) {
+    init(directory: URL, catalog: [CatalogApp] = ConnectorCatalog.all, session: URLSession = .shared) {
         self.directory = directory
         self.catalog = catalog
         self.session = session
@@ -92,7 +150,21 @@ actor ConnectorStore {
 
     func list() -> ConnectorList {
         let added = Set(connectors.compactMap(\.catalogID))
-        return ConnectorList(connectors: connectors.map(info), catalog: catalog.filter { !added.contains($0.id) })
+        let entries = catalog.map(\.entry).filter { !added.contains($0.id) }.map { entry -> ConnectorCatalogEntry in
+            var entry = entry
+            if let group = entry.oauthClientSetup?.group { entry.hasOAuthClient = savedClient(group: group) != nil }
+            return entry
+        }
+        return ConnectorList(connectors: connectors.map(info), catalog: entries)
+    }
+
+    private func catalogApp(_ connector: StoredConnector) -> CatalogApp? {
+        connector.catalogID.flatMap { id in catalog.first { $0.entry.id == id } }
+    }
+
+    /// A client the user gave for another app in `group`, to share with this one.
+    private func savedClient(group: String) -> OAuthClient? {
+        connectors.first { catalogApp($0)?.entry.oauthClientSetup?.group == group && $0.client?.isUserProvided == true }?.client
     }
 
     func info(_ id: String) -> ConnectorInfo? {
@@ -111,17 +183,31 @@ actor ConnectorStore {
         return ConnectorInfo(
             id: connector.id, name: connector.name, url: connector.url, status: status,
             detail: status == .unavailable ? problems[connector.id] : nil,
-            toolCount: toolCache[connector.id]?.tools.count, catalogID: connector.catalogID
+            toolCount: toolCache[connector.id]?.tools.count, catalogID: connector.catalogID,
+            signsInThroughServer: connector.client?.isUserProvided == true
         )
     }
 
     /// Adds an app and checks whether it needs signing in.
     func add(_ request: AddConnectorRequest) async throws -> ConnectorInfo {
         let name: String, url: URL, catalogID: String?
+        var requiresSignIn = false
+        var client: OAuthClient?
+        let givenID = request.oauthClientID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !givenID.isEmpty {
+            let secret = request.oauthClientSecret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            client = OAuthClient(clientID: givenID, clientSecret: secret.isEmpty ? nil : secret, redirectURI: "", isUserProvided: true)
+        }
         if let id = request.catalogID {
-            guard let entry = catalog.first(where: { $0.id == id }) else { throw ConnectorError.unknownCatalogEntry }
+            guard let app = catalog.first(where: { $0.entry.id == id }) else { throw ConnectorError.unknownCatalogEntry }
+            let entry = app.entry
             if connectors.contains(where: { $0.catalogID == id }) { throw ConnectorError.alreadyAdded(entry.name) }
+            if let group = entry.oauthClientSetup?.group, client == nil {
+                guard let shared = savedClient(group: group) else { throw ConnectorError.needsOAuthClient(entry.name) }
+                client = shared
+            }
             (name, url, catalogID) = (entry.name, entry.url, id)
+            requiresSignIn = app.requiresSignIn
         } else {
             guard let given = request.url, let scheme = given.scheme?.lowercased(), given.host() != nil,
                   scheme == "https" || (scheme == "http" && Self.isLocal(given)) else { throw ConnectorError.invalidURL }
@@ -130,7 +216,8 @@ actor ConnectorStore {
             (name, url, catalogID) = (trimmed, given, nil)
         }
         let connector = StoredConnector(
-            id: uniqueID(for: catalogID ?? name), name: name, url: url, catalogID: catalogID, requiresSignIn: false
+            id: uniqueID(for: catalogID ?? name), name: name, url: url, catalogID: catalogID,
+            requiresSignIn: requiresSignIn, client: client
         )
         connectors.append(connector)
         try persist()
@@ -174,13 +261,18 @@ actor ConnectorStore {
     /// Starts signing in to an app. Open the returned URL; it comes back to `redirectURI` for `finishSignIn`.
     func startSignIn(_ id: String, redirectURI: String) async throws -> URL {
         guard let connector = connectors.first(where: { $0.id == id }) else { throw ConnectorError.unknownConnector }
+        let app = catalogApp(connector)
         var server = connector.server
         if server == nil {
             server = try await OAuth.discover(mcpURL: connector.url, challenge: challenges[id] ?? (nil, nil), session: session)
+            if let scopes = app?.scopes { server?.scope = scopes.joined(separator: " ") }
         }
         guard let server else { throw ConnectorError.noSignInNeeded }
         var client = connector.client
-        if client?.redirectURI != redirectURI {
+        if client?.isUserProvided == true {
+            // The user's own client: it returns to whatever address they registered with it, which the app passes.
+            client?.redirectURI = redirectURI
+        } else if client?.redirectURI != redirectURI {
             client = try await OAuth.register(with: server, redirectURI: redirectURI, session: session)
         }
         guard let client else { throw OAuthError.noRegistration }
@@ -194,20 +286,27 @@ actor ConnectorStore {
         let pkce = OAuth.makePKCE()
         let state = OAuth.randomURLSafe(bytes: 24)
         pendingSignIns = pendingSignIns.filter { Date().timeIntervalSince($0.value.startedAt) < Self.signInLifetime }
-        pendingSignIns[state] = PendingSignIn(connectorID: id, verifier: pkce.verifier, startedAt: Date())
-        return OAuth.authorizationURL(server: server, client: client, state: state, challenge: pkce.challenge)
+        pendingSignIns[state] = PendingSignIn(connectorID: id, verifier: pkce.verifier, redirectURI: client.redirectURI, startedAt: Date())
+        return OAuth.authorizationURL(
+            server: server, client: client, state: state, challenge: pkce.challenge,
+            extraParameters: app?.authorizationParameters ?? [:]
+        )
     }
 
     /// Finishes a sign-in from the URL the sign-in page redirected to.
     func finishSignIn(callbackURL: URL) async throws -> ConnectorInfo {
-        let items = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        try await finishSignIn(query: URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.queryItems ?? [])
+    }
+
+    func finishSignIn(query items: [URLQueryItem]) async throws -> ConnectorInfo {
         func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
         guard let state = value("state"), let pending = pendingSignIns.removeValue(forKey: state),
               Date().timeIntervalSince(pending.startedAt) < Self.signInLifetime else { throw ConnectorError.signInExpired }
         if let error = value("error") { throw ConnectorError.signInDenied(value("error_description") ?? error) }
         guard let code = value("code"),
               var connector = connectors.first(where: { $0.id == pending.connectorID }),
-              let server = connector.server, let client = connector.client else { throw ConnectorError.signInExpired }
+              let server = connector.server, var client = connector.client else { throw ConnectorError.signInExpired }
+        client.redirectURI = pending.redirectURI
 
         connector.tokens = try await OAuth.exchange(code: code, verifier: pending.verifier, server: server, client: client, session: session)
         connector.requiresSignIn = true
