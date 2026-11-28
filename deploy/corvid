@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Manages the Corvid server on a Linux machine running the Docker setup in this folder.
+#
+#   corvid update     pull the latest code and rebuild, then restart if anything changed
+#   corvid status     container state, health, version and app URL
+#   corvid logs       follow the server log (Ctrl-C to stop)
+#   corvid start | stop | restart
+#   corvid token      print the token the app needs
+#   corvid url        print the app URL on your tailnet
+#   corvid install    put `corvid` on your PATH (once, after cloning)
+#
+# The Mac has its own `scripts/corvid` for the launchd setup.
+
+set -euo pipefail
+
+DEPLOY_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+REPO_DIR="$(dirname "$DEPLOY_DIR")"
+DATA_DIR="$DEPLOY_DIR/data"
+HEALTH_URL="http://127.0.0.1:8080/health"
+
+compose() { docker compose -f "$DEPLOY_DIR/compose.yaml" "$@"; }
+
+wait_healthy() {
+  for _ in {1..30}; do
+    if curl -fsS "$HEALTH_URL" >/dev/null 2>&1; then
+      echo "Corvid is up."
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Corvid didn't answer on $HEALTH_URL. Recent log:" >&2
+  compose logs --tail 30 >&2 || true
+  return 1
+}
+
+version() { git -C "$REPO_DIR" log -1 --format='%h %s (%cr)'; }
+
+app_url() {
+  command -v tailscale >/dev/null || return 1
+  local name
+  name="$(tailscale status --json 2>/dev/null \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["Self"]["DNSName"].rstrip(".") if d.get("BackendState")=="Running" else "")' 2>/dev/null)"
+  [[ -n "$name" ]] && echo "https://$name"
+}
+
+update() {
+  if [[ -n "$(git -C "$REPO_DIR" status --porcelain --untracked-files=no)" ]]; then
+    echo "The checkout in $REPO_DIR has local changes, so update won't pull over them:" >&2
+    git -C "$REPO_DIR" status --short --untracked-files=no >&2
+    exit 1
+  fi
+  local before after
+  before="$(git -C "$REPO_DIR" rev-parse HEAD)"
+  echo "Pulling…"
+  git -C "$REPO_DIR" pull --ff-only --quiet
+  git -C "$REPO_DIR" submodule update --init --recursive --quiet
+  after="$(git -C "$REPO_DIR" rev-parse HEAD)"
+  if [[ "$before" == "$after" ]]; then
+    echo "Already up to date: $(version)"
+  else
+    echo "Updated to: $(version)"
+    git -C "$REPO_DIR" log --format='  %h %s' "$before..$after" | head -20
+  fi
+  # Rebuild either way: it's quick when nothing changed, and it catches a build that failed last time.
+  # Compose only restarts the server if the image changed.
+  echo "Building…"
+  compose up -d --build
+  wait_healthy
+}
+
+status() {
+  compose ps --format '{{.Name}}: {{.Status}}' | grep . || echo "Not running. Start it with: corvid start"
+  curl -fsS "$HEALTH_URL" >/dev/null 2>&1 && echo "health: ok" || echo "health: not responding"
+  echo "version: $(version)"
+  local url
+  url="$(app_url)" && echo "app URL: $url" || echo "Tailscale: not connected (run: sudo tailscale up)"
+}
+
+token() {
+  [[ -f "$DATA_DIR/server-token" ]] || { echo "No token yet. Start the server once to create it: corvid start" >&2; exit 1; }
+  # The container owns the data folder, so reading it takes sudo.
+  sudo cat "$DATA_DIR/server-token" | tr -d '[:space:]'
+  echo
+}
+
+install() {
+  local target=/usr/local/bin/corvid self
+  self="$(readlink -f "${BASH_SOURCE[0]}")"
+  sudo ln -sf "$self" "$target"
+  echo "Installed: $target -> $self"
+}
+
+case "${1:-}" in
+  update)  update ;;
+  status)  status ;;
+  logs)    compose logs -f --tail 100 ;;
+  start)   compose up -d; wait_healthy ;;
+  stop)    compose stop; echo "Stopped." ;;
+  restart) compose restart; wait_healthy ;;
+  token)   token ;;
+  url)     app_url || { echo "Tailscale isn't connected (run: sudo tailscale up)." >&2; exit 1; } ;;
+  install) install ;;
+  *) sed -n '2,10p' "$(readlink -f "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac
