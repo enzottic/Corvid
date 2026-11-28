@@ -86,13 +86,14 @@ struct ComposerImageStrip: View {
 /// The images attached to a sent message, right-aligned above its bubble.
 struct MessageImages: View {
     let refs: [String]
+    var cached: (String) -> CGImage? = { _ in nil }
     let load: (String) async -> CGImage?
 
     var body: some View {
         let size: CGFloat = refs.count == 1 ? 200 : 120
         HStack(spacing: 6) {
             ForEach(refs, id: \.self) { ref in
-                MessageImage(ref: ref, size: size, load: load)
+                MessageImage(ref: ref, size: size, cached: cached, load: load)
             }
         }
     }
@@ -103,6 +104,15 @@ private struct MessageImage: View {
     let size: CGFloat
     let load: (String) async -> CGImage?
     @State private var image: CGImage?
+
+    /// Starts with the image when it's already in memory, so a just-sent photo is drawn on the
+    /// row's first frame and slides in with its bubble instead of popping in afterwards.
+    init(ref: String, size: CGFloat, cached: (String) -> CGImage?, load: @escaping (String) async -> CGImage?) {
+        self.ref = ref
+        self.size = size
+        self.load = load
+        _image = State(initialValue: cached(ref))
+    }
 
     var body: some View {
         Group {
@@ -116,6 +126,8 @@ private struct MessageImage: View {
         }
         .frame(width: size, height: size)
         .clipShape(.rect(cornerRadius: 16))
-        .task(id: ref) { image = await load(ref) }
+        .task(id: ref) {
+            if image == nil { image = await load(ref) }
+        }
     }
 }

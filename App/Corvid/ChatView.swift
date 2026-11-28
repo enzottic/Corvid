@@ -9,6 +9,9 @@ struct ChatView: View {
     @State private var attachments: [ComposerImage] = []
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @FocusState private var composerFocused: Bool
+    @State private var composerWidth: CGFloat = 0
+    @State private var draftLineWidth: CGFloat = 0
+    @State private var draftHeight: CGFloat = 0
     @AppStorage(PreferenceKey.showsThinking) private var showsThinking = true
     @Environment(\.colorScheme) private var colorScheme
 
@@ -22,7 +25,7 @@ struct ChatView: View {
                 ForEach(segments) { segment in
                     switch segment {
                     case .message(let item):
-                        MessageRow(item: item, loadImage: model.image)
+                        MessageRow(item: item, cachedImage: model.cachedImage, loadImage: model.image)
                             .transition(.slideUp)
                     case .activity(let steps) where showsThinking:
                         ActivityGroupRow(
@@ -114,40 +117,73 @@ struct ChatView: View {
 
     private var remainingImageSlots: Int { ImageUpload.maxPerMessage - attachments.count }
 
-    /// A + button for photos beside a rounded field, with the send (or stop) button tucked
-    /// inside the field's trailing edge. That button only appears once there's something to send.
-    private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            addPhotosButton
+    /// Whether the draft needs more than one line in the compact layout, or has photos.
+    /// Measured against the compact width so expanding (which widens the field) can't flip it back.
+    private var isExpanded: Bool {
+        if !attachments.isEmpty { return true }
+        if draft.contains("\n") { return true }
+        let compactTextWidth = composerWidth - (Self.fieldHeight + Self.gap) - Self.textLeading - Self.compactTextTrailing
+        return composerWidth > 0 && draftLineWidth > compactTextWidth - 2
+    }
 
+    /// The draft as Text would lay it out like the field: a trailing newline still opens a line.
+    private var draftForMeasuring: String {
+        draft.isEmpty || draft.hasSuffix("\n") ? draft + " " : draft
+    }
+
+    /// Compact, it's a + button beside a pill with the send (or stop) button tucked inside its
+    /// trailing edge. Once the draft wraps or has photos, the pill grows into a card: the text
+    /// spans its width and both buttons sit in a row beneath it. The buttons are the same views
+    /// in both layouts, so they glide to their new spots instead of popping.
+    private var composer: some View {
+        ZStack(alignment: .bottomLeading) {
             VStack(alignment: .leading, spacing: 0) {
                 if !attachments.isEmpty {
                     ComposerImageStrip(images: attachments) { image in
                         attachments.removeAll { $0.id == image.id }
                     }
+                    .transition(.opacity)
                 }
-                HStack(alignment: .bottom, spacing: 0) {
-                    TextField("Message \(model.name)", text: $draft, axis: .vertical)
-                        .lineLimit(1...6)
-                        .textFieldStyle(.plain)
-                        .focused($composerFocused)
-                        .onSubmit(send)
-                        .padding(.leading, 16)
-                        .padding(.trailing, 8)
-                        .padding(.vertical, 11)
-                        .frame(maxWidth: .infinity)
-
-                    if model.isRunning {
-                        composerButton("Stop", systemImage: "stop.fill", action: model.cancelRun)
-                    } else if canSend {
-                        composerButton("Send", systemImage: "arrow.up", action: send)
-                            .keyboardShortcut(.return, modifiers: .command)
+                TextField("Message \(model.name)", text: $draft, axis: .vertical)
+                    .lineLimit(1...6)
+                    .textFieldStyle(.plain)
+                    .focused($composerFocused)
+                    .onSubmit(send)
+                    // A vertical TextField keeps the height it measured at its old width, so
+                    // widening it when the card expands would leave a blank line. Take the
+                    // height from a hidden copy of the draft wrapped at the field's current width.
+                    .frame(height: draftHeight > 0 ? draftHeight : nil, alignment: .top)
+                    .background(alignment: .top) {
+                        Text(draftForMeasuring)
+                            .lineLimit(6)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .hidden()
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { draftHeight = $0 }
                     }
-                }
+                    .padding(.leading, Self.textLeading)
+                    .padding(.trailing, isExpanded ? Self.textLeading : Self.compactTextTrailing)
+                    .padding(.top, 11)
+                    // Expanded, leave room for the row of buttons under the text.
+                    .padding(.bottom, isExpanded ? Self.fieldHeight + 2 : 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(minHeight: Self.fieldHeight)
+            .overlay(alignment: .bottomTrailing) { actionButton }
             .composerSurface(cornerRadius: Self.fieldHeight / 2)
+            .padding(.leading, isExpanded ? 0 : Self.fieldHeight + Self.gap)
+
+            addPhotosButton
         }
+        .background {
+            // The draft's natural one-line width, to tell when it would wrap in the compact field.
+            Text(draft.isEmpty ? " " : draft)
+                .lineLimit(1)
+                .fixedSize()
+                .hidden()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { draftLineWidth = $0 }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { composerWidth = $0 }
+        .animation(.snappy(duration: 0.3), value: isExpanded)
         .animation(.snappy(duration: 0.2), value: canSend)
         .animation(.snappy(duration: 0.2), value: model.isRunning)
         .animation(.snappy(duration: 0.2), value: attachments)
@@ -160,6 +196,16 @@ struct ChatView: View {
         }
     }
 
+    @ViewBuilder
+    private var actionButton: some View {
+        if model.isRunning {
+            composerButton("Stop", systemImage: "stop.fill", action: model.cancelRun)
+        } else if canSend {
+            composerButton("Send", systemImage: "arrow.up", action: send)
+                .keyboardShortcut(.return, modifiers: .command)
+        }
+    }
+
     private var addPhotosButton: some View {
         PhotosPicker(
             selection: $pickedPhotos,
@@ -167,8 +213,9 @@ struct ChatView: View {
             selectionBehavior: .ordered,
             matching: .images
         ) {
-            AddPhotosLabel(size: Self.fieldHeight)
+            AddPhotosLabel(isInset: isExpanded, size: Self.fieldHeight, insetSize: Self.fieldHeight - Self.buttonInset * 2)
         }
+        .padding(isExpanded ? Self.buttonInset : 0)
         .buttonStyle(.plain)
         .disabled(remainingImageSlots == 0)
         .accessibilityLabel("Add photos")
@@ -184,6 +231,10 @@ struct ChatView: View {
 
     private static let fieldHeight: CGFloat = 44
     private static let buttonInset: CGFloat = 5
+    private static let gap: CGFloat = 8
+    private static let textLeading: CGFloat = 16
+    /// Room for the send button inside the compact pill: the text's own padding plus the button.
+    private static let compactTextTrailing: CGFloat = 8 + fieldHeight
 
     private func composerButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -229,14 +280,16 @@ struct ChatView: View {
 private extension View {
     /// Liquid Glass where the OS has it, a plain filled field elsewhere.
     @ViewBuilder
-    func composerSurface(cornerRadius: CGFloat) -> some View {
+    func composerSurface(cornerRadius: CGFloat, isHidden: Bool = false) -> some View {
         if #available(iOS 26, macOS 26, *) {
             // Glass sits behind the field so it doesn't tint the text or the send button.
             background {
-                Color.clear.glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius))
+                Color.clear
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius))
+                    .opacity(isHidden ? 0 : 1)
             }
         } else {
-            background(.background.secondary, in: .rect(cornerRadius: cornerRadius))
+            background(.background.secondary.opacity(isHidden ? 0 : 1), in: .rect(cornerRadius: cornerRadius))
         }
     }
 
@@ -250,21 +303,29 @@ private extension View {
 }
 
 /// Its own view because PhotosPicker builds its label outside the main actor.
+/// A glass circle beside the field, or a smaller filled one once it moves inside the expanded card.
 private struct AddPhotosLabel: View {
+    let isInset: Bool
     let size: CGFloat
+    let insetSize: CGFloat
 
     var body: some View {
+        let side = isInset ? insetSize : size
         Image(systemName: "plus")
-            .font(.system(size: 18, weight: .semibold))
+            .font(.system(size: isInset ? 16 : 18, weight: .semibold))
             .foregroundStyle(.primary)
-            .frame(width: size, height: size)
-            .composerSurface(cornerRadius: size / 2)
+            .frame(width: side, height: side)
+            .background {
+                Circle().fill(.fill.tertiary).opacity(isInset ? 1 : 0)
+            }
+            .composerSurface(cornerRadius: side / 2, isHidden: isInset)
             .contentShape(.circle)
     }
 }
 
 struct MessageRow: View {
     let item: DisplayItem
+    var cachedImage: (String) -> CGImage? = { _ in nil }
     var loadImage: (String) async -> CGImage? = { _ in nil }
     @State private var bubbleWidth: CGFloat = 0
     @State private var columnWidth: CGFloat = 0
@@ -276,7 +337,7 @@ struct MessageRow: View {
                 Spacer(minLength: 60)
                 VStack(alignment: .trailing, spacing: 6) {
                     if let images = item.images, !images.isEmpty {
-                        MessageImages(refs: images, load: loadImage)
+                        MessageImages(refs: images, cached: cachedImage, load: loadImage)
                     }
                     if !item.text.isEmpty {
                         Text(Links.linkify(AttributedString(item.text)))
@@ -288,6 +349,8 @@ struct MessageRow: View {
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
             }
+            // One layer, so the photos and the bubble slide and fade in together.
+            .compositingGroup()
         case .assistant:
             let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
             HStack {

@@ -245,6 +245,9 @@ final class ChatViewModel {
         streamTask = nil
     }
 
+    /// The image behind a ref if it's already in memory, such as one just sent from this device.
+    func cachedImage(_ ref: String) -> CGImage? { imageCache[ref] }
+
     /// The image behind a `DisplayItem.images` ref, fetched once and then kept.
     func image(_ ref: String) async -> CGImage? {
         if let cached = imageCache[ref] { return cached }

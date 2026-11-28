@@ -36,8 +36,6 @@ struct ScheduleSection: View {
             }
         } header: {
             Text("Scheduled")
-        } footer: {
-            Text("Reminders and tasks your personas set up. Each one sends a notification when it comes due. Swipe or right-click to pause or delete.")
         }
         .task(id: connection.settings) { await load() }
     }
@@ -169,7 +167,7 @@ struct NotificationSection: View {
             Text("Notifications")
         } footer: {
             if serverStatus?.isConfigured == false {
-                Text("The server needs an APNs key before it can send notifications. On the Mac, run scripts/corvid apns-key with the .p8 key from developer.apple.com.")
+                Text("Needs an APNs key. On the Mac, run scripts/corvid apns-key with the .p8 key from developer.apple.com.")
             } else {
                 Text("Reminders and scheduled tasks notify every device you've allowed.")
             }

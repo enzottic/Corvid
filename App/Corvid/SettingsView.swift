@@ -45,7 +45,7 @@ struct SettingsView: View {
             } header: {
                 Text("Chat")
             } footer: {
-                Text("Shows the model's reasoning and tool steps above each reply.")
+                Text("Includes tool steps.")
             }
 
             NotificationSection()

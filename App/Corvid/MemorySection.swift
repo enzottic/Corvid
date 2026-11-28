@@ -42,7 +42,7 @@ struct MemorySection: View {
         } header: {
             Text("Memory")
         } footer: {
-            Text("Things your personas remember about you. Every persona with Memory turned on can see these. Swipe or right-click a fact to forget it.")
+            Text("Shared with every persona that has Memory turned on.")
         }
         .task(id: connection.settings) { await load() }
     }
