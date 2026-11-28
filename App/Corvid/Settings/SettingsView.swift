@@ -56,6 +56,8 @@ struct SettingsView: View {
 
             SearchSection()
 
+            ConnectorsSection()
+
             ForEach(catalog.providers) { provider in
                 ProviderSection(provider: provider)
             }

@@ -1,0 +1,488 @@
+import CorvidShared
+import Foundation
+import HTTPTypes
+import Hummingbird
+import NIOCore
+import SwiftAgentCore
+import XCTest
+@testable import CorvidServer
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+final class MCPParsingTests: XCTestCase {
+    func testEventStreamMessagesSkipNonDataLinesAndJoinMultilineData() {
+        let body = "event: message\r\nid: 1\r\ndata: {\"jsonrpc\":\"2.0\",\r\ndata: \"id\":1,\"result\":{}}\r\n\r\n: ping\n\ndata: {\"id\":2,\"result\":{\"ok\":true}}\n\n"
+        let messages = MCPClient.eventStreamMessages(Data(body.utf8))
+        XCTAssertEqual(messages.count, 2)
+        XCTAssertEqual(messages[0]["id"], .number(1))
+        XCTAssertEqual(messages[1]["result"], .object(["ok": .bool(true)]))
+    }
+
+    func testToolResultTextKeepsTextAndNotesOtherContent() {
+        let result: JSONObject = ["content": .array([
+            .object(["type": .string("text"), "text": .string("Found 2 pages")]),
+            .object(["type": .string("image"), "data": .string("…"), "mimeType": .string("image/png")]),
+            .object(["type": .string("resource_link"), "name": .string("Roadmap"), "uri": .string("notion://page/1")]),
+        ])]
+        XCTAssertEqual(MCPClient.text(ofToolResult: result), "Found 2 pages\n\n[Image]\n\n[Roadmap: notion://page/1]")
+        XCTAssertEqual(MCPClient.text(ofToolResult: ["structuredContent": .object(["n": .number(3)])]), "{\"n\":3}")
+        XCTAssertEqual(MCPClient.text(ofToolResult: [:]), "(No output)")
+    }
+
+    func testLongToolResultsAreCut() {
+        let long = String(repeating: "a", count: MCPClient.maxResultCharacters + 10)
+        let text = MCPClient.text(ofToolResult: ["content": .array([.object(["type": .string("text"), "text": .string(long)])])])
+        XCTAssertTrue(text.hasSuffix("[Truncated: the result is \(long.count) characters]"))
+    }
+}
+
+final class OAuthTests: XCTestCase {
+    func testChallengeParsing() {
+        let header = #"Bearer realm="OAuth", resource_metadata="https://mcp.notion.com/.well-known/oauth-protected-resource/mcp", scope="default""#
+        let challenge = OAuth.parseChallenge(header)
+        XCTAssertEqual(challenge.resourceMetadata?.absoluteString, "https://mcp.notion.com/.well-known/oauth-protected-resource/mcp")
+        XCTAssertEqual(challenge.scope, "default")
+        XCTAssertNil(OAuth.parseChallenge("Bearer").resourceMetadata)
+    }
+
+    func testResourceMustBeTheMCPServer() {
+        let mcp = URL(string: "https://mcp.notion.com/mcp")!
+        XCTAssertTrue(OAuth.isResource("https://mcp.notion.com/mcp", for: mcp))
+        XCTAssertTrue(OAuth.isResource("https://mcp.notion.com", for: mcp))
+        XCTAssertTrue(OAuth.isResource("https://MCP.notion.com/", for: mcp))
+        XCTAssertFalse(OAuth.isResource("https://evil.example.com/mcp", for: mcp))
+        XCTAssertFalse(OAuth.isResource("https://mcp.notion.com/other", for: mcp))
+        XCTAssertFalse(OAuth.isResource("https://mcp.notion.com/mc", for: mcp))
+        XCTAssertFalse(OAuth.isResource("http://mcp.notion.com/mcp", for: mcp))
+    }
+
+    func testWellKnownURLsTryThePathFirst() {
+        XCTAssertEqual(
+            OAuth.wellKnownURLs("oauth-protected-resource", for: URL(string: "https://mcp.example.com/v1/mcp?x=1")!).map(\.absoluteString),
+            ["https://mcp.example.com/.well-known/oauth-protected-resource/v1/mcp", "https://mcp.example.com/.well-known/oauth-protected-resource"]
+        )
+        XCTAssertEqual(
+            OAuth.wellKnownURLs("oauth-authorization-server", for: URL(string: "https://auth.example.com")!).map(\.absoluteString),
+            ["https://auth.example.com/.well-known/oauth-authorization-server"]
+        )
+    }
+
+    func testPKCEChallengeIsUnpaddedBase64URLOfSHA256() {
+        // Worked out separately with Python's hashlib and base64.urlsafe_b64encode.
+        XCTAssertEqual(OAuth.challenge(for: "dBjftJeZ4CVP-mJ92K9KmvtXJQKMH1sR4CdZvzrBy6s"), "6EUXChCDE_o67JGdzeI5pr6JaWNyzkUEg5AyDUD9C-U")
+        let (verifier, challenge) = OAuth.makePKCE()
+        XCTAssertEqual(verifier.count, 43)
+        XCTAssertEqual(challenge, OAuth.challenge(for: verifier))
+    }
+
+    func testFormEncodingEscapesReservedCharacters() {
+        XCTAssertEqual(OAuth.formEncode(["b": "x y&z", "a": "corvid://oauth/callback"]), "a=corvid%3A%2F%2Foauth%2Fcallback&b=x%20y%26z")
+    }
+}
+
+final class ConnectorNamingTests: XCTestCase {
+    func testToolNamesAreSafeForModelAPIs() {
+        XCTAssertEqual(MCPTool.toolName(connectorID: "notion", tool: "notion-search"), "notion__notion-search")
+        XCTAssertEqual(MCPTool.toolName(connectorID: "wiki", tool: "get page.v2"), "wiki__get_page_v2")
+        XCTAssertEqual(MCPTool.toolName(connectorID: "a", tool: String(repeating: "x", count: 100)).count, 64)
+    }
+
+    func testSlugs() {
+        XCTAssertEqual(ConnectorStore.slug("Notion"), "notion")
+        XCTAssertEqual(ConnectorStore.slug("My Team's Wiki!"), "my_team_s_wiki")
+        XCTAssertEqual(ConnectorStore.slug("日本"), "app")
+    }
+
+    func testPersonasSavedBeforeConnectorsDecode() throws {
+        let json = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"A","instructions":"","avatar":{"symbol":"sparkle","color":"purple"},"providerID":"p","model":"m","disabledCapabilities":[],"updatedAt":"2026-01-01T00:00:00Z","isPinned":false}"#
+        let persona = try JSONDecoder.corvid.decode(Persona.self, from: Data(json.utf8))
+        XCTAssertEqual(persona.connectorIDs, [])
+    }
+
+    func testPromptMentionsConnectedAndUnavailableApps() {
+        let persona = Persona(id: UUID(), name: "A", providerID: "p", model: "m", connectorIDs: ["notion", "wiki"], updatedAt: Date())
+        let prompt = PersonaPrompt.build(persona: persona, memories: [], connectedApps: ["Notion"], unavailableApps: ["Wiki"])
+        XCTAssertTrue(prompt.contains("connected to the user's Notion."))
+        XCTAssertTrue(prompt.contains("Wiki is connected but can't be reached"))
+        XCTAssertFalse(PersonaPrompt.build(persona: persona, memories: []).contains("connected to the user's"))
+    }
+
+    func testRemovingAnAppTurnsItOffForPersonas() async throws {
+        let store = PersonaStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let persona = try await store.create(CreatePersonaRequest(name: "A", connectorIDs: ["wiki", "notion"]), providerID: "p", model: "m")
+        await store.removeConnector("wiki")
+        let ids = await store.get(persona.id)?.persona.connectorIDs
+        XCTAssertEqual(ids, ["notion"])
+    }
+
+    func testConnectorToolsGetAFriendlyStatus() {
+        XCTAssertEqual(DisplayMapping.activity(toolName: "notion__notion-search", input: [:]), "Working in Notion")
+    }
+}
+
+/// A connected app end to end, against an in-process MCP server that needs OAuth.
+final class ConnectorStoreTests: XCTestCase {
+    private var server: Task<Void, Error>?
+    private var fake: FakeMCPServer!
+    private var baseURL: URL!
+
+    override func setUp() async throws {
+        fake = FakeMCPServer()
+        let (stream, continuation) = AsyncStream<Int>.makeStream()
+        let app = Application(
+            router: fake.router(),
+            configuration: .init(address: .hostname("127.0.0.1", port: 0)),
+            onServerRunning: { channel in continuation.yield(channel.localAddress?.port ?? 0) }
+        )
+        server = Task { try await app.runService() }
+        var iterator = stream.makeAsyncIterator()
+        let port = await iterator.next() ?? 0
+        baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        await fake.setOrigin(baseURL)
+    }
+
+    override func tearDown() async throws {
+        server?.cancel()
+    }
+
+    private func makeStore(_ directory: URL) -> ConnectorStore {
+        ConnectorStore(directory: directory, catalog: [])
+    }
+
+    func testSignInListToolsCallThemAndRefreshTheToken() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = makeStore(directory)
+
+        let added = try await store.add(AddConnectorRequest(name: "Test Wiki", url: baseURL.appendingPathComponent("mcp")))
+        XCTAssertEqual(added.id, "test_wiki")
+        XCTAssertEqual(added.status, .needsSignIn)
+
+        let authorize = try await store.startSignIn("test_wiki", redirectURI: ConnectorSignIn.redirectURI)
+        let query = URLComponents(url: authorize, resolvingAgainstBaseURL: false)!.queryItems!
+        func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+        XCTAssertEqual(authorize.path, "/authorize")
+        XCTAssertEqual(value("client_id"), "client-1")
+        XCTAssertEqual(value("code_challenge_method"), "S256")
+        XCTAssertEqual(value("resource"), baseURL.appendingPathComponent("mcp").absoluteString)
+        XCTAssertEqual(value("scope"), "read write")
+        await fake.expectChallenge(value("code_challenge")!)
+
+        // A stale or forged state is turned down.
+        do {
+            _ = try await store.finishSignIn(callbackURL: URL(string: "corvid://oauth/callback?code=the-code&state=nope")!)
+            XCTFail("Expected the unknown state to be refused")
+        } catch ConnectorError.signInExpired {}
+
+        let signedIn = try await store.finishSignIn(
+            callbackURL: URL(string: "corvid://oauth/callback?code=the-code&state=\(value("state")!)")!
+        )
+        XCTAssertEqual(signedIn.status, .connected)
+        XCTAssertEqual(signedIn.toolCount, 2)
+
+        let (tools, unavailable) = await store.tools(for: ["test_wiki"])
+        XCTAssertEqual(unavailable, [])
+        XCTAssertEqual(tools.map(\.name), ["test_wiki__create_page", "test_wiki__search"])
+        let search = try XCTUnwrap(tools.first { $0.name == "test_wiki__search" })
+        let create = try XCTUnwrap(tools.first { $0.name == "test_wiki__create_page" })
+        // Added by URL, so its read-only hints aren't trusted.
+        XCTAssertEqual(search.safetyLevel, .needsConfirmation)
+        XCTAssertEqual(create.safetyLevel, .needsConfirmation)
+        XCTAssertEqual(create.humanReadableSummary(for: ["title": .string("Plans")]), "Test Wiki: Create page (title: Plans)")
+        XCTAssertTrue(search.description.hasPrefix("[Test Wiki] "))
+
+        let first = try await search.execute(input: ["query": .string("roadmap")])
+        XCTAssertEqual(first, "Results for roadmap")
+
+        // The server stops taking the first token; the store refreshes it and the call goes through.
+        await fake.rotateToken()
+        let second = try await search.execute(input: ["query": .string("q3")])
+        XCTAssertEqual(second, "Results for q3")
+        let refreshes = await fake.refreshCount
+        XCTAssertEqual(refreshes, 1)
+
+        // Errors from the tool reach the model as errors.
+        do {
+            _ = try await search.execute(input: ["query": .string("fail")])
+            XCTFail("Expected a tool error")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Search is down")
+        }
+
+        // The sign-in is saved, owner-only, and loads again.
+        let attributes = try FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("connectors.json").path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        let reloaded = makeStore(directory)
+        let again = await reloaded.tools(for: ["test_wiki"])
+        XCTAssertEqual(again.tools.count, 2)
+    }
+
+    func testARevokedSignInShowsAsNeedingSignIn() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = makeStore(directory)
+        _ = try await store.add(AddConnectorRequest(name: "Wiki", url: baseURL.appendingPathComponent("mcp")))
+        let authorize = try await store.startSignIn("wiki", redirectURI: ConnectorSignIn.redirectURI)
+        let query = URLComponents(url: authorize, resolvingAgainstBaseURL: false)!.queryItems!
+        await fake.expectChallenge(query.first { $0.name == "code_challenge" }!.value!)
+        let state = query.first { $0.name == "state" }!.value!
+        _ = try await store.finishSignIn(callbackURL: URL(string: "corvid://oauth/callback?code=the-code&state=\(state)")!)
+
+        await fake.revokeEverything()
+        await fake.rotateToken()
+        let (tools, _) = await store.tools(for: ["wiki"])
+        // Tools were cached at sign-in; the next call finds out.
+        let search = try XCTUnwrap(tools.first { $0.name == "wiki__search" })
+        do {
+            _ = try await search.execute(input: ["query": .string("x")])
+            XCTFail("Expected the call to fail")
+        } catch {}
+
+        let status = await store.info("wiki")?.status
+        XCTAssertEqual(status, .needsSignIn)
+        let after = await store.tools(for: ["wiki"])
+        XCTAssertEqual(after.unavailable, ["Wiki"])
+    }
+
+    private func signIn(_ store: ConnectorStore, _ id: String) async throws {
+        let authorize = try await store.startSignIn(id, redirectURI: ConnectorSignIn.redirectURI)
+        let query = URLComponents(url: authorize, resolvingAgainstBaseURL: false)!.queryItems!
+        await fake.expectChallenge(query.first { $0.name == "code_challenge" }!.value!)
+        let state = query.first { $0.name == "state" }!.value!
+        _ = try await store.finishSignIn(callbackURL: URL(string: "corvid://oauth/callback?code=the-code&state=\(state)")!)
+    }
+
+    func testCatalogAppsAreTrustedToMarkReadOnlyTools() async throws {
+        let entry = ConnectorCatalogEntry(id: "wiki", name: "Wiki", url: baseURL.appendingPathComponent("mcp"), summary: "")
+        let store = ConnectorStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), catalog: [entry])
+        _ = try await store.add(AddConnectorRequest(catalogID: "wiki"))
+        try await signIn(store, "wiki")
+        let tools = await store.tools(for: ["wiki"]).tools
+        XCTAssertEqual(tools.first { $0.name == "wiki__search" }?.safetyLevel, .safe)
+        XCTAssertEqual(tools.first { $0.name == "wiki__create_page" }?.safetyLevel, .needsConfirmation)
+    }
+
+    func testCollidingToolNamesAreMadeUnique() async throws {
+        await fake.setOpen(true)
+        await fake.addCollidingTools()
+        let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        _ = try await store.add(AddConnectorRequest(name: "Wiki", url: baseURL.appendingPathComponent("mcp")))
+        let names = await store.tools(for: ["wiki"]).tools.map(\.name)
+        XCTAssertEqual(Set(names).count, names.count)
+        XCTAssertTrue(names.contains("wiki__get_page"))
+        XCTAssertTrue(names.contains("wiki__get_page_2"))
+        XCTAssertTrue(names.allSatisfy { $0.count <= 64 })
+        XCTAssertEqual(names.filter { $0.hasPrefix("wiki__" + String(repeating: "x", count: 50)) }.count, 2)
+    }
+
+    func testAFailingTokenServerKeepsTheSignIn() async throws {
+        let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        _ = try await store.add(AddConnectorRequest(name: "Wiki", url: baseURL.appendingPathComponent("mcp")))
+        try await signIn(store, "wiki")
+        let fetched = await store.tools(for: ["wiki"]).tools
+        let search = try XCTUnwrap(fetched.first { $0.name == "wiki__search" })
+
+        await fake.setTokenServerDown(true)
+        await fake.rotateToken()
+        do {
+            _ = try await search.execute(input: ["query": .string("x")])
+            XCTFail("Expected the call to fail")
+        } catch {}
+        let status = await store.info("wiki")?.status
+        XCTAssertEqual(status, .unavailable)
+
+        // Once the token server is back, the saved refresh token still works.
+        await fake.setTokenServerDown(false)
+        let result = try await search.execute(input: ["query": .string("back")])
+        XCTAssertEqual(result, "Results for back")
+    }
+
+    func testABadToolCallLeavesTheAppConnected() async throws {
+        await fake.setOpen(true)
+        let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        _ = try await store.add(AddConnectorRequest(name: "Wiki", url: baseURL.appendingPathComponent("mcp")))
+        let fetched = await store.tools(for: ["wiki"]).tools
+        let search = try XCTUnwrap(fetched.first { $0.name == "wiki__search" })
+        do {
+            _ = try await search.execute(input: ["query": .string("badargs")])
+            XCTFail("Expected an invalid-params error")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Invalid params")
+        }
+        let info = await store.info("wiki")
+        XCTAssertEqual(info?.status, .connected)
+        XCTAssertEqual(info?.toolCount, 2)
+    }
+
+    func testConcurrentCallsShareOneSession() async throws {
+        await fake.setOpen(true)
+        let client = MCPClient(url: baseURL.appendingPathComponent("mcp"))
+        async let first = client.listTools()
+        async let second = client.listTools()
+        _ = try await (first, second)
+        let count = await fake.initializeCount
+        XCTAssertEqual(count, 1)
+    }
+
+    func testServersWithoutSignInConnectStraightAway() async throws {
+        await fake.setOpen(true)
+        let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let added = try await store.add(AddConnectorRequest(name: "Open", url: baseURL.appendingPathComponent("mcp")))
+        XCTAssertEqual(added.status, .connected)
+        XCTAssertEqual(added.toolCount, 2)
+    }
+
+    func testOnlyHTTPSOrLocalURLs() async {
+        let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        do {
+            _ = try await store.add(AddConnectorRequest(name: "Plain", url: URL(string: "http://example.com/mcp")!))
+            XCTFail("Expected plain HTTP to be refused")
+        } catch ConnectorError.invalidURL {} catch {
+            XCTFail("Unexpected error \(error)")
+        }
+    }
+}
+
+/// An MCP server with an OAuth server in front of it, just enough of both for the tests.
+actor FakeMCPServer {
+    private var origin = URL(string: "http://127.0.0.1")!
+    private var validToken = "access-1"
+    private var issued = 1
+    private var challenge: String?
+    private var isOpen = false
+    private var refreshAllowed = true
+    private var tokenServerDown = false
+    private var collidingTools = false
+    private(set) var initializeCount = 0
+    private(set) var refreshCount = 0
+
+    func setOrigin(_ url: URL) { origin = url }
+    func setOpen(_ open: Bool) { isOpen = open }
+    func expectChallenge(_ value: String) { challenge = value }
+    func revokeEverything() { refreshAllowed = false }
+    func setTokenServerDown(_ down: Bool) { tokenServerDown = down }
+    func addCollidingTools() { collidingTools = true }
+
+    /// Stops taking the current access token, as if it ran out early.
+    func rotateToken() {
+        issued += 1
+        validToken = "access-\(issued)"
+    }
+
+    nonisolated func router() -> Router<BasicRequestContext> {
+        let router = Router()
+        router.get(".well-known/oauth-protected-resource/mcp") { _, _ in
+            let origin = await self.origin
+            return Self.json(["resource": .string(origin.appendingPathComponent("mcp").absoluteString),
+                              "authorization_servers": .array([.string(origin.absoluteString)])])
+        }
+        router.get(".well-known/oauth-authorization-server") { _, _ in
+            let origin = await self.origin.absoluteString
+            return Self.json([
+                "issuer": .string(origin),
+                "authorization_endpoint": .string(origin + "/authorize"),
+                "token_endpoint": .string(origin + "/token"),
+                "registration_endpoint": .string(origin + "/register"),
+            ])
+        }
+        router.post("register") { request, _ in
+            let body = try await JSONDecoder().decode(JSONValue.self, from: Data(buffer: request.body.collect(upTo: 1 << 16)))
+            guard body.objectValue?["redirect_uris"] == .array([.string(ConnectorSignIn.redirectURI)]) else {
+                return Response(status: .badRequest)
+            }
+            return Self.json(["client_id": .string("client-1")], status: .created)
+        }
+        router.post("token") { request, _ in
+            let text = String(buffer: try await request.body.collect(upTo: 1 << 16))
+            var fields: [String: String] = [:]
+            for pair in text.split(separator: "&") {
+                let parts = pair.split(separator: "=", maxSplits: 1).map { String($0).removingPercentEncoding ?? String($0) }
+                if parts.count == 2 { fields[parts[0]] = parts[1] }
+            }
+            return await self.token(fields)
+        }
+        router.post("mcp") { request, _ in
+            let auth = request.headers[.authorization]
+            let body = try await JSONDecoder().decode(JSONValue.self, from: Data(buffer: request.body.collect(upTo: 1 << 20)))
+            return await self.mcp(body.objectValue ?? [:], authorization: auth)
+        }
+        return router
+    }
+
+    private func token(_ fields: [String: String]) -> Response {
+        if tokenServerDown { return Response(status: .serviceUnavailable) }
+        guard fields["client_id"] == "client-1", fields["resource"] == origin.appendingPathComponent("mcp").absoluteString else {
+            return Self.json(["error": .string("invalid_client")], status: .badRequest)
+        }
+        switch fields["grant_type"] {
+        case "authorization_code":
+            guard fields["code"] == "the-code", let verifier = fields["code_verifier"],
+                  OAuth.challenge(for: verifier) == challenge, fields["redirect_uri"] == ConnectorSignIn.redirectURI else {
+                return Self.json(["error": .string("invalid_grant")], status: .badRequest)
+            }
+        case "refresh_token":
+            guard refreshAllowed, fields["refresh_token"] == "refresh" else {
+                return Self.json(["error": .string("invalid_grant")], status: .badRequest)
+            }
+            refreshCount += 1
+        default:
+            return Self.json(["error": .string("unsupported_grant_type")], status: .badRequest)
+        }
+        return Self.json(["access_token": .string(validToken), "refresh_token": .string("refresh"),
+                          "token_type": .string("Bearer"), "expires_in": .number(3600)])
+    }
+
+    private func mcp(_ message: JSONObject, authorization: String?) -> Response {
+        guard isOpen || authorization == "Bearer \(validToken)" else {
+            let metadata = origin.appendingPathComponent(".well-known/oauth-protected-resource/mcp").absoluteString
+            return Response(status: .unauthorized, headers: [.wwwAuthenticate: #"Bearer resource_metadata="\#(metadata)", scope="read write""#])
+        }
+        let id = message["id"] ?? .null
+        let params = message["params"]?.objectValue ?? [:]
+        switch message["method"]?.stringValue {
+        case "initialize":
+            initializeCount += 1
+            var response = Self.json(["jsonrpc": .string("2.0"), "id": id, "result": .object([
+                "protocolVersion": .string(MCPClient.protocolVersion), "capabilities": .object(["tools": .object([:])]),
+                "serverInfo": .object(["name": .string("fake"), "version": .string("1")]),
+            ])])
+            response.headers[HTTPField.Name("Mcp-Session-Id")!] = "session-1"
+            return response
+        case "notifications/initialized":
+            return Response(status: .accepted)
+        case "tools/list":
+            // Answered as an event stream, the way many servers do.
+            var tools: [JSONValue] = [
+                .object(["name": .string("search"), "description": .string("Search pages"),
+                         "inputSchema": .object(["type": .string("object")]), "annotations": .object(["readOnlyHint": .bool(true)])]),
+                .object(["name": .string("create_page"), "title": .string("Create page"), "description": .string("Make a page"),
+                         "inputSchema": .object(["type": .string("object")])]),
+            ]
+            if collidingTools {
+                let long = String(repeating: "x", count: 70)
+                for name in ["get.page", "get_page", long + "a", long + "b"] {
+                    tools.append(.object(["name": .string(name), "description": .string(""), "inputSchema": .object(["type": .string("object")])]))
+                }
+            }
+            let reply = JSONValue.object(["jsonrpc": .string("2.0"), "id": id, "result": .object(["tools": .array(tools)])])
+            let data = (try? JSONEncoder().encode(reply)) ?? Data()
+            return Response(status: .ok, headers: [.contentType: "text/event-stream"],
+                            body: ResponseBody(byteBuffer: ByteBuffer(string: "event: message\ndata: \(String(decoding: data, as: UTF8.self))\n\n")))
+        case "tools/call":
+            let query = params["arguments"]?.objectValue?["query"]?.stringValue ?? ""
+            if query == "badargs" {
+                return Self.json(["jsonrpc": .string("2.0"), "id": id, "error": .object(["code": .number(-32602), "message": .string("Invalid params")])])
+            }
+            let result: JSONObject = query == "fail"
+                ? ["content": .array([.object(["type": .string("text"), "text": .string("Search is down")])]), "isError": .bool(true)]
+                : ["content": .array([.object(["type": .string("text"), "text": .string("Results for \(query)")])])]
+            return Self.json(["jsonrpc": .string("2.0"), "id": id, "result": .object(result)])
+        default:
+            return Self.json(["jsonrpc": .string("2.0"), "id": id, "error": .object(["code": .number(-32601), "message": .string("Unknown method")])])
+        }
+    }
+
+    private static func json(_ object: JSONObject, status: HTTPResponse.Status = .ok) -> Response {
+        let data = (try? JSONEncoder().encode(JSONValue.object(object))) ?? Data()
+        return Response(status: status, headers: [.contentType: "application/json"], body: ResponseBody(byteBuffer: ByteBuffer(bytes: data)))
+    }
+}

@@ -163,6 +163,11 @@ extension DisplayMapping {
             guard let command = string("command") else { return ("Running a command", "Checking the output") }
             return ("Running \(clip(command.components(separatedBy: .newlines)[0], to: 40))", "Checking the output")
         default:
+            if let split = toolName.range(of: MCPTool.separator) {
+                // A connected app's tool, like notion__notion-search.
+                let app = toolName[..<split.lowerBound].replacingOccurrences(of: "_", with: " ").capitalized
+                return ("Working in \(app)", "Looking over what \(app) sent back")
+            }
             return ("Using \(toolName.replacingOccurrences(of: "_", with: " "))", nil)
         }
     }
