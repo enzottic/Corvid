@@ -134,14 +134,48 @@ actor ConnectorStore {
     /// One refresh at a time per connector: servers that rotate refresh tokens reject the second.
     private var refreshes: [String: Task<OAuthTokens, Error>] = [:]
 
-    init(directory: URL, catalog: [CatalogApp] = ConnectorCatalog.all, session: URLSession = .shared) {
+    /// OAuth clients set up once for the whole server, by sign-in group (like "google"). With one, the group's
+    /// apps connect in one click: the app never asks for a client.
+    private let serverClients: [String: OAuthClient]
+
+    init(directory: URL, catalog: [CatalogApp] = ConnectorCatalog.all, session: URLSession = .shared,
+         environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.directory = directory
         self.catalog = catalog
         self.session = session
         let saved = (try? Data(contentsOf: Self.fileURL(in: directory)))
             .flatMap { try? JSONDecoder.corvid.decode([StoredConnector].self, from: $0) }
         connectors = saved ?? []
+        let groups = Set(catalog.compactMap(\.entry.oauthClientSetup?.group))
+        serverClients = Self.loadServerClients(groups: groups, directory: directory, environment: environment)
     }
+
+    /// Each group's client from `<group>-oauth-client.json` in the data directory (what `corvid google-client`
+    /// writes), or else `<GROUP>_OAUTH_CLIENT_ID` and `<GROUP>_OAUTH_CLIENT_SECRET` in the environment.
+    static func loadServerClients(groups: Set<String>, directory: URL, environment: [String: String]) -> [String: OAuthClient] {
+        struct File: Decodable { var clientID: String; var clientSecret: String? }
+        var clients: [String: OAuthClient] = [:]
+        for group in groups {
+            let prefix = group.uppercased()
+            var id = environment["\(prefix)_OAUTH_CLIENT_ID"]
+            var secret = environment["\(prefix)_OAUTH_CLIENT_SECRET"]
+            if let data = try? Data(contentsOf: directory.appendingPathComponent("\(group)-oauth-client.json")),
+               let file = try? JSONDecoder().decode(File.self, from: data) {
+                (id, secret) = (file.clientID, file.clientSecret)
+            }
+            let trimmedID = id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !trimmedID.isEmpty else { continue }
+            let trimmedSecret = secret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            clients[group] = OAuthClient(
+                clientID: trimmedID, clientSecret: trimmedSecret.isEmpty ? nil : trimmedSecret,
+                redirectURI: "", isUserProvided: true
+            )
+        }
+        return clients
+    }
+
+    /// Groups whose apps connect in one click, for the startup summary.
+    var oneClickGroups: [String] { serverClients.keys.sorted() }
 
     private static func fileURL(in directory: URL) -> URL { directory.appendingPathComponent("connectors.json") }
     private var fileURL: URL { Self.fileURL(in: directory) }
@@ -152,7 +186,14 @@ actor ConnectorStore {
         let added = Set(connectors.compactMap(\.catalogID))
         let entries = catalog.map(\.entry).filter { !added.contains($0.id) }.map { entry -> ConnectorCatalogEntry in
             var entry = entry
-            if let group = entry.oauthClientSetup?.group { entry.hasOAuthClient = savedClient(group: group) != nil }
+            guard let group = entry.oauthClientSetup?.group else { return entry }
+            if serverClients[group] != nil {
+                // The server has the client, so to the app this is an ordinary one-click app.
+                entry.oauthClientSetup = nil
+                entry.hasOAuthClient = true
+            } else {
+                entry.hasOAuthClient = savedClient(group: group) != nil
+            }
             return entry
         }
         return ConnectorList(connectors: connectors.map(info), catalog: entries)
@@ -162,9 +203,10 @@ actor ConnectorStore {
         connector.catalogID.flatMap { id in catalog.first { $0.entry.id == id } }
     }
 
-    /// A client the user gave for another app in `group`, to share with this one.
+    /// The server's client for `group`, or else one the user gave for another app in it, to share with this one.
     private func savedClient(group: String) -> OAuthClient? {
-        connectors.first { catalogApp($0)?.entry.oauthClientSetup?.group == group && $0.client?.isUserProvided == true }?.client
+        if let client = serverClients[group] { return client }
+        return connectors.first { catalogApp($0)?.entry.oauthClientSetup?.group == group && $0.client?.isUserProvided == true }?.client
     }
 
     func info(_ id: String) -> ConnectorInfo? {

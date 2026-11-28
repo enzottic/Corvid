@@ -40,6 +40,7 @@ struct CorvidServer {
           default:   \(config.defaultProviderID)\(config.defaultModel.map { " / \($0)" } ?? "")
           data:      \(config.dataDirectory.path)
           push:      \(apns.map { "APNs key \($0.keyID) for \($0.topic)" } ?? "off (run scripts/corvid apns-key to set up)")
+          one-click: \(await connectors.oneClickGroups.isEmpty ? "none (`corvid google-client` sets up Gmail and Drive)" : await connectors.oneClickGroups.joined(separator: ", "))
           auth:      \(config.token == nil ? "OFF (set CORVID_TOKEN before exposing beyond localhost)" : "bearer token")
         """)
         if config.token == nil, config.host != "127.0.0.1", config.host != "localhost" {

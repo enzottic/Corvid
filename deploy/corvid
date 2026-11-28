@@ -7,6 +7,7 @@
 #   corvid start | stop | restart
 #   corvid token      print the token the app needs
 #   corvid url        print the app URL on your tailnet
+#   corvid google-client  save a Google OAuth client so Gmail and Google Drive connect in one click
 #   corvid install    put `corvid` on your PATH (once, after cloning)
 #
 # The Mac has its own `scripts/corvid` for the launchd setup.
@@ -83,6 +84,31 @@ token() {
   echo
 }
 
+google_client() {
+  local id secret url
+  url="$(app_url)" || url=""
+  echo "Gmail and Google Drive need a Google OAuth client. You make it once; after that they connect in one click."
+  echo
+  echo "1. Open Google Cloud's personal setup (a client only your Google account can use, no app review):"
+  echo "   https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true"
+  echo "2. Keep \"Use this client for an AI-powered agent\" on, and add this as an authorized redirect URI:"
+  echo "   ${url:-https://<your Tailscale HTTPS name>}/oauth/callback"
+  echo "3. In Google Auth Platform > Audience, set the publishing status to \"In production\". It doesn't need"
+  echo "   verification for your own account, and in \"Testing\" Google signs Corvid out every 7 days."
+  echo
+  read -r -p "Client ID: " id
+  read -r -s -p "Client secret (input hidden): " secret; echo
+  [[ -n "$id" && -n "$secret" ]] || { echo "Both are needed; nothing changed." >&2; exit 1; }
+  # The container owns the data folder, so writing it takes sudo; the container takes the file over when it starts.
+  ID="$id" SECRET="$secret" python3 -c 'import json,os; print(json.dumps({"clientID": os.environ["ID"].strip(), "clientSecret": os.environ["SECRET"].strip()}))' \
+    | sudo sh -c "umask 077; cat > '$DATA_DIR/google-oauth-client.json'"
+  unset secret
+  echo "Saved. Restarting the server so it picks up the client…"
+  compose restart
+  wait_healthy
+  echo "In the app, Settings > Connected Apps now connects Gmail and Google Drive in one click."
+}
+
 install() {
   local target=/usr/local/bin/corvid self
   self="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -100,5 +126,6 @@ case "${1:-}" in
   token)   token ;;
   url)     app_url || { echo "Tailscale isn't connected (run: sudo tailscale up)." >&2; exit 1; } ;;
   install) install ;;
-  *) sed -n '2,10p' "$(readlink -f "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  google-client) google_client ;;
+  *) sed -n '2,11p' "$(readlink -f "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

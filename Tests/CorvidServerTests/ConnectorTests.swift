@@ -486,6 +486,61 @@ final class ConnectorStoreTests: XCTestCase {
         XCTAssertEqual(status, .connected)
     }
 
+    func testAServerClientMakesGroupAppsOneClick() async throws {
+        await fake.setRegistration(false)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(#"{"clientID":" client-1 ","clientSecret":"s3cret"}"#.utf8).write(to: directory.appendingPathComponent("fake-oauth-client.json"))
+        let setup = OAuthClientSetup(group: "fake", setupURL: URL(string: "https://example.com/setup")!, instructions: "")
+        let catalog = [CatalogApp(
+            entry: ConnectorCatalogEntry(id: "mail", name: "Mail", url: baseURL.appendingPathComponent("mcp"), summary: "", oauthClientSetup: setup),
+            requiresSignIn: true
+        )]
+        let store = ConnectorStore(directory: directory, catalog: catalog, environment: [:])
+
+        // To the app it's an ordinary app with a Connect button.
+        let catalogNow = await store.list().catalog
+        let entry = try XCTUnwrap(catalogNow.first)
+        XCTAssertNil(entry.oauthClientSetup)
+        let groups = await store.oneClickGroups
+        XCTAssertEqual(groups, ["fake"])
+
+        let added = try await store.add(AddConnectorRequest(catalogID: "mail"))
+        XCTAssertEqual(added.status, .needsSignIn)
+        XCTAssertTrue(added.signsInThroughServer)
+        let redirect = "http://localhost:8080/oauth/callback"
+        let url = try await store.startSignIn("mail", redirectURI: redirect)
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+        XCTAssertEqual(query.first { $0.name == "client_id" }?.value, "client-1")
+
+        await fake.expectSecret("s3cret")
+        await fake.expectRedirect(redirect)
+        await fake.expectChallenge(query.first { $0.name == "code_challenge" }!.value!)
+        let info = try await store.finishSignIn(query: [
+            URLQueryItem(name: "state", value: query.first { $0.name == "state" }!.value), URLQueryItem(name: "code", value: "the-code"),
+        ])
+        XCTAssertEqual(info.status, .connected)
+    }
+
+    func testServerClientsComeFromTheFileOrTheEnvironment() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fromEnvironment = ConnectorStore.loadServerClients(
+            groups: ["google", "other"], directory: directory,
+            environment: ["GOOGLE_OAUTH_CLIENT_ID": "env-id", "GOOGLE_OAUTH_CLIENT_SECRET": "env-secret", "OTHER_OAUTH_CLIENT_ID": " "]
+        )
+        XCTAssertEqual(fromEnvironment["google"]?.clientID, "env-id")
+        XCTAssertEqual(fromEnvironment["google"]?.clientSecret, "env-secret")
+        XCTAssertNil(fromEnvironment["other"])
+
+        try Data(#"{"clientID":"file-id","clientSecret":"file-secret"}"#.utf8).write(to: directory.appendingPathComponent("google-oauth-client.json"))
+        let fromFile = ConnectorStore.loadServerClients(
+            groups: ["google"], directory: directory, environment: ["GOOGLE_OAUTH_CLIENT_ID": "env-id"]
+        )
+        XCTAssertEqual(fromFile["google"]?.clientID, "file-id")
+        XCTAssertTrue(fromFile["google"]?.isUserProvided ?? false)
+    }
+
     func testServersWithoutSignInConnectStraightAway() async throws {
         await fake.setOpen(true)
         let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))

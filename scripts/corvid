@@ -8,6 +8,7 @@
 #   scripts/corvid anthropic-key  save an Anthropic API key for the server (prompts, input hidden)
 #   scripts/corvid openrouter-key save an OpenRouter API key for the server (prompts, input hidden)
 #   scripts/corvid apns-key <AuthKey_XXXX.p8>  set up push notifications with an APNs key from developer.apple.com
+#   scripts/corvid google-client  save a Google OAuth client so Gmail and Google Drive connect in one click
 #   scripts/corvid uninstall  stop and remove the agent (keeps data and token)
 
 set -euo pipefail
@@ -110,6 +111,32 @@ save_apns_key() {
   start; wait_healthy
 }
 
+# save_google_client: walk through making a Google OAuth client, store it owner-only, restart the server.
+save_google_client() {
+  local id secret ts_name
+  ts_name=$(/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json 2>/dev/null \
+    | /usr/bin/python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["Self"]["DNSName"].rstrip(".") if d.get("BackendState")=="Running" else "")' 2>/dev/null || true)
+  print "Gmail and Google Drive need a Google OAuth client. You make it once; after that they connect in one click."
+  print
+  print "1. Open Google Cloud's personal setup (a client only your Google account can use, no app review):"
+  print "   https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true"
+  print "2. Keep \"Use this client for an AI-powered agent\" on, and add these as authorized redirect URIs:"
+  print "   http://localhost:$PORT/oauth/callback"
+  [[ -n "$ts_name" ]] && print "   https://$ts_name/oauth/callback   (the phone, through tailscale serve)"
+  print "3. In Google Auth Platform > Audience, set the publishing status to \"In production\". It doesn't need"
+  print "   verification for your own account, and in \"Testing\" Google signs Corvid out every 7 days."
+  print
+  read -r "id?Client ID: "
+  read -rs "secret?Client secret (input hidden): "; echo
+  [[ -n "$id" && -n "$secret" ]] || { echo "Both are needed; nothing changed." >&2; exit 1; }
+  mkdir -p "$DATA_DIR"
+  (umask 077; ID="$id" SECRET="$secret" /usr/bin/python3 -c 'import json,os; print(json.dumps({"clientID": os.environ["ID"].strip(), "clientSecret": os.environ["SECRET"].strip()}))' > "$DATA_DIR/google-oauth-client.json")
+  unset secret
+  echo "Saved. Restarting the server so it picks up the client…"
+  start; wait_healthy
+  echo "In the app, Settings > Connected Apps now connects Gmail and Google Drive in one click."
+}
+
 loaded() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
 
 start() {
@@ -168,6 +195,7 @@ case "${1:-}" in
   anthropic-key)  save_key Anthropic "$ANTHROPIC_KEY_FILE" ;;
   openrouter-key) save_key OpenRouter "$OPENROUTER_KEY_FILE" ;;
   apns-key)  save_apns_key "${2:-}" ;;
+  google-client) save_google_client ;;
   uninstall) stop; rm -f "$PLIST"; echo "Removed the launch agent. Data and token are kept in $DATA_DIR." ;;
-  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

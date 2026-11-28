@@ -25,7 +25,8 @@ struct OAuthClient: Codable, Sendable, Equatable {
     var clientID: String
     var clientSecret: String?
     var redirectURI: String
-    /// The user made this client themselves (for servers like Google's that don't let Corvid register).
+    /// Made by the user (in the app, or once for the whole server), not registered by Corvid itself: for sign-in
+    /// servers like Google's that don't allow that. Sign-in then returns through the server's own page.
     var isUserProvided: Bool
 
     init(clientID: String, clientSecret: String?, redirectURI: String, isUserProvided: Bool = false) {

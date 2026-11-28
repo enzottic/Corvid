@@ -15,6 +15,9 @@ services:
       TZ: ${TZ:-UTC}
       CORVID_PROVIDER: ${CORVID_PROVIDER:-anthropic}
       CORVID_MODEL: ${CORVID_MODEL:-}
+      # A Google OAuth client for one-click Gmail and Google Drive. `corvid google-client` saves one in ./data instead.
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
     volumes:
       # Personas, memory, schedules, API keys, the APNs key and the server token.
       - ./data:/data
