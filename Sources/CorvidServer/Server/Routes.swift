@@ -20,6 +20,7 @@ struct Services: Sendable {
     let runs: RunManager
     let memory: MemoryStore
     let keys: ProviderKeys
+    let search: SearchSettings
     let schedules: ScheduleStore
     let notifier: Notifier
 }
@@ -31,6 +32,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     let config = services.config
     let memory = services.memory
     let keys = services.keys
+    let search = services.search
     let schedules = services.schedules
     let notifier = services.notifier
 
@@ -59,6 +61,35 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     api.delete("providers/:id/key") { _, context in
         try await setKey(nil, provider: try context.parameters.require("id"), in: keys)
         return Response(status: .noContent)
+    }
+
+    api.get("search") { _, _ in
+        try jsonResponse(await search.info())
+    }
+
+    api.put("search/providers/:id/key") { request, context in
+        let body = try await request.decode(as: SetProviderKeyRequest.self, context: context)
+        try await setSearchKey(body.apiKey, provider: try context.parameters.require("id"), in: search)
+        return try jsonResponse(await search.info())
+    }
+
+    api.delete("search/providers/:id/key") { _, context in
+        try await setSearchKey(nil, provider: try context.parameters.require("id"), in: search)
+        return try jsonResponse(await search.info())
+    }
+
+    api.put("search/active") { request, context in
+        let body = try await request.decode(as: ChooseSearchProviderRequest.self, context: context)
+        do {
+            try await search.choose(body.providerID)
+        } catch SearchSettings.SettingsError.unknownProvider {
+            throw HTTPError(.notFound, message: "Unknown search provider \(body.providerID).")
+        } catch SearchSettings.SettingsError.noKey {
+            throw HTTPError(.badRequest, message: "Add an API key for this search provider first.")
+        } catch {
+            throw HTTPError(.internalServerError, message: "Couldn't save the choice on the server.")
+        }
+        return try jsonResponse(await search.info())
     }
 
     api.get("memory") { _, _ in
@@ -266,6 +297,16 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     }
 
     return router
+}
+
+private func setSearchKey(_ key: String?, provider id: String, in search: SearchSettings) async throws {
+    do {
+        try await search.setKey(key, for: id)
+    } catch SearchSettings.SettingsError.unknownProvider {
+        throw HTTPError(.notFound, message: "Unknown search provider \(id).")
+    } catch {
+        throw HTTPError(.internalServerError, message: "Couldn't save the key on the server.")
+    }
 }
 
 private func setKey(_ key: String?, provider id: String, in keys: ProviderKeys) async throws {

@@ -10,8 +10,9 @@ struct CorvidServer {
         let config = ServerConfig.fromEnvironment()
         let store = PersonaStore(directory: config.dataDirectory)
         let memory = MemoryStore(directory: config.dataDirectory)
+        let search = SearchSettings(directory: config.dataDirectory)
         let tools: [AgentTool] = [
-            CurrentTimeTool(), WebSearchTool(), FetchURLTool(), RememberTool(memory: memory), ForgetTool(memory: memory),
+            CurrentTimeTool(), WebSearchTool(settings: search), FetchURLTool(), RememberTool(memory: memory), ForgetTool(memory: memory),
             ListDirectoryTool(), ReadFileTool(), WriteFileTool(), EditFileTool(), RunCommandTool(),
         ]
         let keys = ProviderKeys(endpoints: config.providers, directory: config.dataDirectory)
@@ -23,7 +24,7 @@ struct CorvidServer {
         await scheduler.start()
 
         let router = buildRouter(Services(
-            config: config, store: store, runs: runs, memory: memory, keys: keys, schedules: schedules, notifier: notifier
+            config: config, store: store, runs: runs, memory: memory, keys: keys, search: search, schedules: schedules, notifier: notifier
         ))
         let app = Application(
             router: router,

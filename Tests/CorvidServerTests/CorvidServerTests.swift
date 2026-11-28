@@ -247,20 +247,125 @@ final class ReasoningTests: XCTestCase {
     }
 }
 
-final class WebSearchParsingTests: XCTestCase {
-    func testParsesResultsSkipsAdsAndDecodesRedirects() {
-        let html = """
-        <a rel="nofollow" class="result__a" href="https://duckduckgo.com/y.js?ad=1">Ad</a>
-        <a rel="nofollow" class="result__a" href="https://www.swift.org/">Swift &amp; <b>You</b></a>
-        <a class="result__snippet" href="https://www.swift.org/"><b>Swift</b> is a language.</a>
-        <a rel="nofollow" class="result__a" href="https://www.swift.org/">Duplicate</a>
-        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa&amp;rut=x">Example</a>
-        """
-        let results = WebSearchTool.results(fromHTML: html)
-        XCTAssertEqual(results, [
-            SearchResult(title: "Swift & You", url: "https://www.swift.org/", snippet: "Swift is a language."),
-            SearchResult(title: "Example", url: "https://example.com/a", snippet: ""),
-        ])
+final class SearchProviderTests: XCTestCase {
+    private func parse(_ provider: any SearchProvider, _ json: String) throws -> [SearchResult] {
+        try provider.results(from: Data(json.utf8))
+    }
+
+    func testBraveCleansMarkupAndEntities() throws {
+        let results = try parse(BraveSearch(), """
+        {"web": {"results": [
+          {"title": "Swift &amp; You", "url": "https://www.swift.org/", "description": "<strong>Swift</strong> is a language."}
+        ]}}
+        """)
+        XCTAssertEqual(results, [SearchResult(title: "Swift & You", url: "https://www.swift.org/", snippet: "Swift is a language.")])
+    }
+
+    func testEachProviderReadsItsOwnShape() throws {
+        let expected = [SearchResult(title: "Swift", url: "https://www.swift.org/", snippet: "A language.")]
+        XCTAssertEqual(try parse(TavilySearch(), #"{"results": [{"title": "Swift", "url": "https://www.swift.org/", "content": "A language."}]}"#), expected)
+        XCTAssertEqual(try parse(ExaSearch(), #"{"results": [{"title": "Swift", "url": "https://www.swift.org/", "text": "A\n  language."}]}"#), expected)
+        XCTAssertEqual(try parse(SerperSearch(), #"{"organic": [{"title": "Swift", "link": "https://www.swift.org/", "snippet": "A language."}]}"#), expected)
+        XCTAssertEqual(try parse(KagiSearch(), """
+        {"data": [
+          {"t": 0, "title": "Swift", "url": "https://www.swift.org/", "snippet": "A language."},
+          {"t": 1, "list": ["swift tutorial"]}
+        ]}
+        """), expected)
+    }
+
+    func testMissingSectionsMeanNoResults() throws {
+        for provider in SearchProviders.all {
+            XCTAssertEqual(try parse(provider, "{}"), [], provider.id)
+        }
+    }
+
+    func testRequestsCarryTheKey() throws {
+        let brave = try BraveSearch().request(query: "swift", count: 6, key: "k1")
+        XCTAssertEqual(brave.value(forHTTPHeaderField: "X-Subscription-Token"), "k1")
+        XCTAssertEqual(brave.url?.query, "count=6&q=swift")
+        XCTAssertEqual(try TavilySearch().request(query: "q", count: 6, key: "k2").value(forHTTPHeaderField: "Authorization"), "Bearer k2")
+        XCTAssertEqual(try ExaSearch().request(query: "q", count: 6, key: "k3").value(forHTTPHeaderField: "x-api-key"), "k3")
+        XCTAssertEqual(try SerperSearch().request(query: "q", count: 6, key: "k4").value(forHTTPHeaderField: "X-API-KEY"), "k4")
+        XCTAssertEqual(try KagiSearch().request(query: "q", count: 6, key: "k5").value(forHTTPHeaderField: "Authorization"), "Bot k5")
+    }
+
+    func testProviderIDsAreUnique() {
+        XCTAssertEqual(Set(SearchProviders.all.map(\.id)).count, SearchProviders.all.count)
+    }
+}
+
+final class SearchSettingsTests: XCTestCase {
+    private func directory() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    }
+
+    func testNothingIsActiveUntilAKeyIsSaved() async throws {
+        let dir = directory()
+        let settings = SearchSettings(directory: dir, environment: [:])
+        let before = await settings.activeID
+        XCTAssertNil(before)
+
+        try await settings.setKey("  tvly-1 \n", for: "tavily")
+        let active = await settings.activeProvider()
+        XCTAssertEqual(active?.0.id, "tavily")
+        XCTAssertEqual(active?.1, "tvly-1")
+
+        let file = SearchSettings.keyFile(for: "tavily", in: dir)
+        let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        XCTAssertEqual(permissions, 0o600)
+    }
+
+    func testChoiceSurvivesRestartAndFallsBackWhenItsKeyGoes() async throws {
+        let dir = directory()
+        let settings = SearchSettings(directory: dir, environment: [:])
+        try await settings.setKey("b", for: "brave")
+        try await settings.setKey("s", for: "serper")
+        try await settings.choose("serper")
+
+        let reloaded = SearchSettings(directory: dir, environment: [:])
+        let chosen = await reloaded.activeID
+        XCTAssertEqual(chosen, "serper")
+
+        try await reloaded.setKey(nil, for: "serper")
+        let fallback = await reloaded.activeID
+        XCTAssertEqual(fallback, "brave")
+    }
+
+    func testRemovedKeyStaysRemovedOverLaunchEnvironment() async throws {
+        let dir = directory()
+        let env = ["BRAVE_API_KEY": "from-env"]
+        let settings = SearchSettings(directory: dir, environment: env)
+        let initial = await settings.activeProvider()?.1
+        XCTAssertEqual(initial, "from-env")
+
+        try await settings.setKey(nil, for: "brave")
+        let reloaded = await SearchSettings(directory: dir, environment: env).activeProvider()
+        XCTAssertNil(reloaded)
+    }
+
+    func testCantChooseAProviderWithoutAKey() async {
+        let settings = SearchSettings(directory: directory(), environment: [:])
+        do {
+            try await settings.choose("exa")
+            XCTFail("Choosing a provider with no key should fail")
+        } catch SearchSettings.SettingsError.noKey {
+        } catch { XCTFail("\(error)") }
+        do {
+            try await settings.setKey("x", for: "nope")
+            XCTFail("Unknown provider shouldn't accept a key")
+        } catch SearchSettings.SettingsError.unknownProvider {
+        } catch { XCTFail("\(error)") }
+    }
+
+    func testToolExplainsHowToSetUpSearch() async {
+        let tool = WebSearchTool(settings: SearchSettings(directory: directory(), environment: [:]))
+        do {
+            _ = try await tool.execute(input: ["query": .string("swift")])
+            XCTFail("Searching with no provider should fail")
+        } catch {
+            XCTAssertEqual(error as? SearchError, .notConfigured)
+        }
     }
 }
 

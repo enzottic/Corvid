@@ -77,6 +77,28 @@ public final class CorvidAPI: Sendable {
         _ = try await send(request("DELETE", "api/providers/\(providerID)/key"))
     }
 
+    public func searchSettings() async throws -> SearchSettingsInfo {
+        try await get("api/search")
+    }
+
+    /// Saves the user's key for a web search provider on the server. The key is never sent back.
+    public func setSearchKey(_ key: String, for providerID: String) async throws -> SearchSettingsInfo {
+        var req = request("PUT", "api/search/providers/\(providerID)/key")
+        req.httpBody = try JSONEncoder.corvid.encode(SetProviderKeyRequest(apiKey: key))
+        return try await decode(send(req))
+    }
+
+    public func removeSearchKey(for providerID: String) async throws -> SearchSettingsInfo {
+        try await decode(send(request("DELETE", "api/search/providers/\(providerID)/key")))
+    }
+
+    /// Picks which provider `web_search` uses. It must already have a key.
+    public func chooseSearchProvider(_ providerID: String) async throws -> SearchSettingsInfo {
+        var req = request("PUT", "api/search/active")
+        req.httpBody = try JSONEncoder.corvid.encode(ChooseSearchProviderRequest(providerID: providerID))
+        return try await decode(send(req))
+    }
+
     public func listPersonas() async throws -> [Persona] {
         try await get("api/personas")
     }

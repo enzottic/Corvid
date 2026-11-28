@@ -56,22 +56,27 @@ actor ProviderKeys {
     }
 
     private func write(_ text: String, to url: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // Create the temp file owner-only from the start, then swap it in, so the key is never world-readable.
-        let temp = url.path + ".tmp"
-        unlink(temp)
-        let fd = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
-        let bytes = Array(text.utf8)
-        let written = bytes.withUnsafeBytes { posixWrite(fd, $0.baseAddress, $0.count) }
-        close(fd)
-        guard written == bytes.count, rename(temp, url.path) == 0 else {
-            unlink(temp)
-            throw CocoaError(.fileWriteUnknown)
-        }
+        try writeOwnerOnly(text, to: url, in: directory)
     }
 
     static func file(for id: String, in directory: URL) -> URL {
         directory.appendingPathComponent("\(id)-api-key")
+    }
+}
+
+/// Writes `text` to `url` readable only by the owner. The temp file is created owner-only and then swapped in,
+/// so a key is never world-readable, even for a moment.
+func writeOwnerOnly(_ text: String, to url: URL, in directory: URL) throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let temp = url.path + ".tmp"
+    unlink(temp)
+    let fd = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+    guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+    let bytes = Array(text.utf8)
+    let written = bytes.withUnsafeBytes { posixWrite(fd, $0.baseAddress, $0.count) }
+    close(fd)
+    guard written == bytes.count, rename(temp, url.path) == 0 else {
+        unlink(temp)
+        throw CocoaError(.fileWriteUnknown)
     }
 }

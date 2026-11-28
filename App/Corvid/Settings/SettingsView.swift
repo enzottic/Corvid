@@ -54,6 +54,8 @@ struct SettingsView: View {
 
             MemorySection()
 
+            SearchSection()
+
             ForEach(catalog.providers) { provider in
                 ProviderSection(provider: provider)
             }

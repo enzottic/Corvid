@@ -293,6 +293,40 @@ public struct SetProviderKeyRequest: Codable, Sendable {
     public init(apiKey: String) { self.apiKey = apiKey }
 }
 
+/// A web search service the server can use with the user's own key.
+public struct SearchProviderInfo: Codable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var name: String
+    /// Where to get a key.
+    public var signupURL: URL
+    public var hasAPIKey: Bool
+
+    public init(id: String, name: String, signupURL: URL, hasAPIKey: Bool) {
+        self.id = id
+        self.name = name
+        self.signupURL = signupURL
+        self.hasAPIKey = hasAPIKey
+    }
+}
+
+/// Body of `GET /api/search`.
+public struct SearchSettingsInfo: Codable, Sendable, Hashable {
+    /// The provider `web_search` uses, or nil when none has a key yet.
+    public var activeProviderID: String?
+    public var providers: [SearchProviderInfo]
+
+    public init(activeProviderID: String?, providers: [SearchProviderInfo]) {
+        self.activeProviderID = activeProviderID
+        self.providers = providers
+    }
+}
+
+/// Body of `PUT /api/search/active`.
+public struct ChooseSearchProviderRequest: Codable, Sendable {
+    public var providerID: String
+    public init(providerID: String) { self.providerID = providerID }
+}
+
 public struct ModelList: Codable, Sendable {
     public var defaultProviderID: String
     public var defaultModel: String?
