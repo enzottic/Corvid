@@ -94,26 +94,12 @@ final class ConnectorNamingTests: XCTestCase {
         XCTAssertEqual(ConnectorStore.slug("日本"), "app")
     }
 
-    func testPersonasSavedBeforeConnectorsDecode() throws {
-        let json = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"A","instructions":"","avatar":{"symbol":"sparkle","color":"purple"},"providerID":"p","model":"m","disabledCapabilities":[],"updatedAt":"2026-01-01T00:00:00Z","isPinned":false}"#
-        let persona = try JSONDecoder.corvid.decode(Persona.self, from: Data(json.utf8))
-        XCTAssertEqual(persona.connectorIDs, [])
-    }
-
     func testPromptMentionsConnectedAndUnavailableApps() {
-        let persona = Persona(id: UUID(), name: "A", providerID: "p", model: "m", connectorIDs: ["notion", "wiki"], updatedAt: Date())
+        let persona = Persona(id: UUID(), name: "A", providerID: "p", model: "m", updatedAt: Date())
         let prompt = PersonaPrompt.build(persona: persona, memories: [], connectedApps: ["Notion"], unavailableApps: ["Wiki"])
         XCTAssertTrue(prompt.contains("connected to the user's Notion."))
         XCTAssertTrue(prompt.contains("Wiki is connected but can't be reached"))
         XCTAssertFalse(PersonaPrompt.build(persona: persona, memories: []).contains("connected to the user's"))
-    }
-
-    func testRemovingAnAppTurnsItOffForPersonas() async throws {
-        let store = PersonaStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        let persona = try await store.create(CreatePersonaRequest(name: "A", connectorIDs: ["wiki", "notion"]), providerID: "p", model: "m")
-        await store.removeConnector("wiki")
-        let ids = await store.get(persona.id)?.persona.connectorIDs
-        XCTAssertEqual(ids, ["notion"])
     }
 
     func testConnectorToolsGetAFriendlyStatus() {
@@ -180,7 +166,8 @@ final class ConnectorStoreTests: XCTestCase {
         XCTAssertEqual(signedIn.status, .connected)
         XCTAssertEqual(signedIn.toolCount, 2)
 
-        let (tools, unavailable) = await store.tools(for: ["test_wiki"])
+        let (tools, connected, unavailable) = await store.tools()
+        XCTAssertEqual(connected, ["Test Wiki"])
         XCTAssertEqual(unavailable, [])
         XCTAssertEqual(tools.map(\.name), ["test_wiki__create_page", "test_wiki__search"])
         let search = try XCTUnwrap(tools.first { $0.name == "test_wiki__search" })
@@ -213,7 +200,7 @@ final class ConnectorStoreTests: XCTestCase {
         let attributes = try FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("connectors.json").path)
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
         let reloaded = makeStore(directory)
-        let again = await reloaded.tools(for: ["test_wiki"])
+        let again = await reloaded.tools()
         XCTAssertEqual(again.tools.count, 2)
     }
 
@@ -229,7 +216,7 @@ final class ConnectorStoreTests: XCTestCase {
 
         await fake.revokeEverything()
         await fake.rotateToken()
-        let (tools, _) = await store.tools(for: ["wiki"])
+        let (tools, _, _) = await store.tools()
         // Tools were cached at sign-in; the next call finds out.
         let search = try XCTUnwrap(tools.first { $0.name == "wiki__search" })
         do {
@@ -239,8 +226,9 @@ final class ConnectorStoreTests: XCTestCase {
 
         let status = await store.info("wiki")?.status
         XCTAssertEqual(status, .needsSignIn)
-        let after = await store.tools(for: ["wiki"])
+        let after = await store.tools()
         XCTAssertEqual(after.unavailable, ["Wiki"])
+        XCTAssertEqual(after.connected, [])
     }
 
     private func signIn(_ store: ConnectorStore, _ id: String) async throws {
@@ -256,7 +244,7 @@ final class ConnectorStoreTests: XCTestCase {
         let store = ConnectorStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), catalog: [entry])
         _ = try await store.add(AddConnectorRequest(catalogID: "wiki"))
         try await signIn(store, "wiki")
-        let tools = await store.tools(for: ["wiki"]).tools
+        let tools = await store.tools().tools
         XCTAssertEqual(tools.first { $0.name == "wiki__search" }?.safetyLevel, .safe)
         XCTAssertEqual(tools.first { $0.name == "wiki__create_page" }?.safetyLevel, .needsConfirmation)
     }
@@ -266,7 +254,7 @@ final class ConnectorStoreTests: XCTestCase {
         await fake.addCollidingTools()
         let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         _ = try await store.add(AddConnectorRequest(name: "Wiki", url: baseURL.appendingPathComponent("mcp")))
-        let names = await store.tools(for: ["wiki"]).tools.map(\.name)
+        let names = await store.tools().tools.map(\.name)
         XCTAssertEqual(Set(names).count, names.count)
         XCTAssertTrue(names.contains("wiki__get_page"))
         XCTAssertTrue(names.contains("wiki__get_page_2"))
@@ -278,7 +266,7 @@ final class ConnectorStoreTests: XCTestCase {
         let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         _ = try await store.add(AddConnectorRequest(name: "Wiki", url: baseURL.appendingPathComponent("mcp")))
         try await signIn(store, "wiki")
-        let fetched = await store.tools(for: ["wiki"]).tools
+        let fetched = await store.tools().tools
         let search = try XCTUnwrap(fetched.first { $0.name == "wiki__search" })
 
         await fake.setTokenServerDown(true)
@@ -300,7 +288,7 @@ final class ConnectorStoreTests: XCTestCase {
         await fake.setOpen(true)
         let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         _ = try await store.add(AddConnectorRequest(name: "Wiki", url: baseURL.appendingPathComponent("mcp")))
-        let fetched = await store.tools(for: ["wiki"]).tools
+        let fetched = await store.tools().tools
         let search = try XCTUnwrap(fetched.first { $0.name == "wiki__search" })
         do {
             _ = try await search.execute(input: ["query": .string("badargs")])
@@ -321,6 +309,16 @@ final class ConnectorStoreTests: XCTestCase {
         _ = try await (first, second)
         let count = await fake.initializeCount
         XCTAssertEqual(count, 1)
+    }
+
+    func testEveryConnectedAppIsShared() async throws {
+        await fake.setOpen(true)
+        let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        _ = try await store.add(AddConnectorRequest(name: "Wiki", url: baseURL.appendingPathComponent("mcp")))
+        _ = try await store.add(AddConnectorRequest(name: "Docs", url: baseURL.appendingPathComponent("mcp")))
+        let shared = await store.tools()
+        XCTAssertEqual(shared.connected, ["Docs", "Wiki"])
+        XCTAssertEqual(shared.tools.map(\.name), ["docs__create_page", "docs__search", "wiki__create_page", "wiki__search"])
     }
 
     func testServersWithoutSignInConnectStraightAway() async throws {

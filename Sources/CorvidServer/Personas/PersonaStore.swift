@@ -56,7 +56,6 @@ actor PersonaStore {
             model: model,
             disabledCapabilities: request.disabledCapabilities,
             enabledCapabilities: request.enabledCapabilities ?? [],
-            connectorIDs: request.connectorIDs ?? [],
             updatedAt: Date()
         )
         personas[persona.id] = StoredPersona(persona: persona, messages: [])
@@ -86,23 +85,12 @@ actor PersonaStore {
         if let enabled = changes.enabledCapabilities {
             stored.persona.enabledCapabilities = enabled
         }
-        if let connectorIDs = changes.connectorIDs {
-            stored.persona.connectorIDs = connectorIDs
-        }
         if let isPinned = changes.isPinned {
             stored.persona.isPinned = isPinned
         }
         personas[id] = stored
         persist(id)
         return stored.persona
-    }
-
-    /// Turns a removed connected app off for every persona, so a later app given the same id starts off.
-    func removeConnector(_ connectorID: String) {
-        for (id, stored) in personas where stored.persona.connectorIDs.contains(connectorID) {
-            personas[id]?.persona.connectorIDs.remove(connectorID)
-            persist(id)
-        }
     }
 
     /// Wipes the conversation but keeps the persona.

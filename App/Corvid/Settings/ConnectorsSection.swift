@@ -17,7 +17,7 @@ struct ConnectorsSection: View {
         Section {
             if let list {
                 if list.connectors.isEmpty {
-                    Text("Connect an app so your personas can use it. Turn it on for each persona in its settings.")
+                    Text("Connect an app and every persona can use it.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(list.connectors) { connector in
@@ -67,7 +67,7 @@ struct ConnectorsSection: View {
         } header: {
             Text("Connected Apps")
         } footer: {
-            Text("Sign-ins are saved on the server running Corvid, not on this device.")
+            Text("Every persona can use connected apps. Changes in an app, like editing a page, wait for your OK. Sign-ins are saved on the server running Corvid, not on this device.")
         }
         .task(id: connection.settings) { await reload() }
     }

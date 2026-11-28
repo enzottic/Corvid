@@ -266,9 +266,10 @@ actor ConnectorStore {
 
     // MARK: - Tools
 
-    /// Tools from each of `ids` that is working, and the names of those that aren't.
-    func tools(for ids: Set<String>) async -> (tools: [AgentTool], unavailable: [String]) {
-        let wanted = connectors.filter { ids.contains($0.id) }
+    /// Tools from every connected app that is working, the names of those apps, and the names of those that aren't.
+    /// Connected apps are shared: every persona gets all of them.
+    func tools() async -> (tools: [AgentTool], connected: [String], unavailable: [String]) {
+        let wanted = connectors
         var fetched: [(StoredConnector, [MCPToolInfo])] = []
         var unavailable: [String] = []
         await withTaskGroup(of: (StoredConnector, [MCPToolInfo]?).self) { group in
@@ -305,7 +306,7 @@ actor ConnectorStore {
                 ))
             }
         }
-        return (tools.sorted { $0.name < $1.name }, unavailable.sorted())
+        return (tools.sorted { $0.name < $1.name }, fetched.map(\.0.name).sorted(), unavailable.sorted())
     }
 
     /// The app's tools, from the cache when it's fresh. Nil when the app needs signing in or failed.

@@ -119,14 +119,6 @@ actor RunManager {
         self.connectors = connectors
     }
 
-    /// Names of the persona's connected apps that are working this run.
-    private func connectedAppNames(_ ids: Set<String>, unavailable: [String]) async -> [String] {
-        guard let connectors, !ids.isEmpty else { return [] }
-        return await connectors.list().connectors
-            .filter { ids.contains($0.id) && !unavailable.contains($0.name) }
-            .map(\.name)
-    }
-
     func run(_ id: UUID) -> Run? {
         runs[id]
     }
@@ -164,12 +156,13 @@ actor RunManager {
         let store = self.store
         let task = Task {
             // Connected apps can be slow to answer, so their tools load here, after the run has started.
-            var apps: (tools: [AgentTool], unavailable: [String]) = ([], [])
-            if let connectors, !persona.connectorIDs.isEmpty {
+            // Connected apps are shared by every persona.
+            var apps: (tools: [AgentTool], connected: [String], unavailable: [String]) = ([], [], [])
+            if let connectors, await !connectors.list().connectors.isEmpty {
                 await run.publish(.status("Connecting to your apps"))
-                apps = await connectors.tools(for: persona.connectorIDs)
+                apps = await connectors.tools()
             }
-            let connectedApps = await self.connectedAppNames(persona.connectorIDs, unavailable: apps.unavailable)
+            let connectedApps = apps.connected
             let unavailableApps = apps.unavailable
             let loopConfig = AgentLoopConfig(
                 provider: provider,

@@ -107,7 +107,6 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         let id = try context.parameters.require("id")
         return try await connectorCall {
             try await connectors.remove(id)
-            await store.removeConnector(id)
             return Response(status: .noContent)
         }
     }
@@ -231,7 +230,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         let id = try uuidParameter(context)
         let changes = try await request.decode(as: UpdatePersonaRequest.self, context: context)
         let changesModel = changes.providerID != nil || changes.model != nil
-        let changesBehavior = changesModel || changes.instructions != nil || changes.disabledCapabilities != nil || changes.enabledCapabilities != nil || changes.connectorIDs != nil || changes.name != nil
+        let changesBehavior = changesModel || changes.instructions != nil || changes.disabledCapabilities != nil || changes.enabledCapabilities != nil || changes.name != nil
         if changesModel {
             guard let providerID = changes.providerID, changes.model != nil else {
                 throw HTTPError(.badRequest, message: "Send providerID and model together.")
