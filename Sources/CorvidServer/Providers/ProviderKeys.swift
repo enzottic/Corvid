@@ -1,4 +1,13 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+private let posixWrite = Glibc.write
+#elseif canImport(Musl)
+import Musl
+private let posixWrite = Musl.write
+#else
+private let posixWrite = Darwin.write
+#endif
 
 /// API keys for hosted providers, settable from the app at runtime.
 ///
@@ -54,7 +63,7 @@ actor ProviderKeys {
         let fd = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
         let bytes = Array(text.utf8)
-        let written = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+        let written = bytes.withUnsafeBytes { posixWrite(fd, $0.baseAddress, $0.count) }
         close(fd)
         guard written == bytes.count, rename(temp, url.path) == 0 else {
             unlink(temp)

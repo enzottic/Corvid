@@ -5,6 +5,8 @@ import SwiftAgentCore
 @main
 struct CorvidServer {
     static func main() async throws {
+        // Line-buffer stdout so prints reach `docker logs` and log files as they happen, not when a buffer fills.
+        setvbuf(stdout, nil, _IOLBF, 0)
         let config = ServerConfig.fromEnvironment()
         let store = PersonaStore(directory: config.dataDirectory)
         let memory = MemoryStore(directory: config.dataDirectory)

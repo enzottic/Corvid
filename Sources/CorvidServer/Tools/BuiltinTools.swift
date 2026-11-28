@@ -1,5 +1,8 @@
 import Foundation
 import SwiftAgentCore
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 struct CurrentTimeTool: AgentTool {
     let name = "current_time"

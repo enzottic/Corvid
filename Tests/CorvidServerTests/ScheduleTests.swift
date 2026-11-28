@@ -1,5 +1,9 @@
 import CorvidShared
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import SwiftAgentCore
 import XCTest
 @testable import CorvidServer

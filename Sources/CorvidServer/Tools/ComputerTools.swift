@@ -1,9 +1,20 @@
 import Foundation
 import SwiftAgentCore
 
-/// Shared path handling for the tools that reach the user's Mac.
+/// Shared path handling for the tools that reach the machine the server runs on.
 enum ComputerAccess {
     static var home: String { FileManager.default.homeDirectoryForCurrentUser.path }
+
+    /// How tool descriptions and the system prompt name the machine.
+    #if os(macOS)
+    static let machine = "the user's Mac"
+    #else
+    static let machine = "the server (a Linux machine)"
+    #endif
+
+    /// zsh where it's installed (always on macOS), bash otherwise.
+    static let shell = FileManager.default.isExecutableFile(atPath: "/bin/zsh") ? "/bin/zsh" : "/bin/bash"
+    static var shellName: String { (shell as NSString).lastPathComponent }
 
     /// Expands `~`, makes relative paths relative to home, and resolves `..` and symlinks.
     static func resolve(_ raw: String) throws -> URL {
@@ -32,6 +43,7 @@ enum ComputerAccess {
         "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
         "Library/Application Support/BraveSoftware", "Library/Application Support/Arc",
         "Library/Application Support/Microsoft Edge",
+        ".config/google-chrome", ".config/chromium", ".mozilla",
     ]
     private static let sensitiveNames: Set<String> = [".netrc", ".npmrc", ".pypirc", ".git-credentials", "id_rsa", "id_ed25519", "id_ecdsa"]
     private static let sensitiveExtensions: Set<String> = ["pem", "key", "p12", "pfx", "keychain", "keychain-db"]
@@ -104,7 +116,7 @@ enum ComputerToolError: LocalizedError {
 
 struct ListDirectoryTool: AgentTool {
     let name = "list_directory"
-    let description = "List the files and folders inside a folder on the user's Mac. Paths can be absolute or start with ~."
+    let description = "List the files and folders inside a folder on \(ComputerAccess.machine). Paths can be absolute or start with ~."
     let safetyLevel: ToolSafetyLevel = .safe
     let inputSchema: JSONObject = [
         "type": .string("object"),
@@ -148,7 +160,7 @@ struct ListDirectoryTool: AgentTool {
 
 struct ReadFileTool: AgentTool {
     let name = "read_file"
-    let description = "Read a text file on the user's Mac. Returns numbered lines. For long files, use offset and limit to read a section."
+    let description = "Read a text file on \(ComputerAccess.machine). Returns numbered lines. For long files, use offset and limit to read a section."
     let safetyLevel: ToolSafetyLevel = .safe
     let inputSchema: JSONObject = [
         "type": .string("object"),
@@ -205,7 +217,7 @@ struct ReadFileTool: AgentTool {
 
 struct WriteFileTool: AgentTool {
     let name = "write_file"
-    let description = "Create a file on the user's Mac, or replace one completely. Creates missing folders. For changing part of an existing file, use edit_file instead. The user approves each write."
+    let description = "Create a file on \(ComputerAccess.machine), or replace one completely. Creates missing folders. For changing part of an existing file, use edit_file instead. The user approves each write."
     let safetyLevel: ToolSafetyLevel = .needsConfirmation
     let inputSchema: JSONObject = [
         "type": .string("object"),
@@ -239,7 +251,7 @@ struct WriteFileTool: AgentTool {
 
 struct EditFileTool: AgentTool {
     let name = "edit_file"
-    let description = "Change part of a text file on the user's Mac by replacing old_string with new_string. old_string must match the file exactly, including whitespace, and appear once unless replace_all is set. Read the file first. The user approves each edit."
+    let description = "Change part of a text file on \(ComputerAccess.machine) by replacing old_string with new_string. old_string must match the file exactly, including whitespace, and appear once unless replace_all is set. Read the file first. The user approves each edit."
     let safetyLevel: ToolSafetyLevel = .needsConfirmation
     let inputSchema: JSONObject = [
         "type": .string("object"),
@@ -293,7 +305,7 @@ struct EditFileTool: AgentTool {
 
 struct RunCommandTool: AgentTool {
     let name = "run_command"
-    let description = "Run a shell command (zsh) on the user's Mac and return its output and exit code. There's no terminal to type into, so avoid commands that wait for input, and never use sudo. The user approves each command."
+    let description = "Run a shell command (\(ComputerAccess.shellName)) on \(ComputerAccess.machine) and return its output and exit code. There's no terminal to type into, so avoid commands that wait for input, and never use sudo. The user approves each command."
     let safetyLevel: ToolSafetyLevel = .needsConfirmation
     let inputSchema: JSONObject = [
         "type": .string("object"),
@@ -352,10 +364,10 @@ enum ShellRunner {
         var isSet: Bool { lock.withLock { value } }
     }
 
-    /// Runs `command` through a login zsh with stdout and stderr combined. Cancelling the task stops the command.
+    /// Runs `command` through a login shell with stdout and stderr combined. Cancelling the task stops the command.
     static func run(_ command: String, in folder: URL, timeout: Duration) async throws -> Result {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.executableURL = URL(fileURLWithPath: ComputerAccess.shell)
         process.arguments = ["-lc", command]
         process.currentDirectoryURL = folder
         process.standardInput = FileHandle.nullDevice

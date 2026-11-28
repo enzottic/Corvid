@@ -1,0 +1,7 @@
+**/.build
+**/.swiftpm
+**/.git
+**/.DS_Store
+App
+deploy/data
+deploy/home

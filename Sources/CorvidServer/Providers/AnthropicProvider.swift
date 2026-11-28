@@ -1,5 +1,8 @@
 import Foundation
 import SwiftAgentCore
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 enum AnthropicProviderError: LocalizedError {
     case missingAPIKey

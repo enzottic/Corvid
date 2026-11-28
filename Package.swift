@@ -15,6 +15,11 @@ let package = Package(
     dependencies: [
         .package(path: "Vendor/SwiftAgentCore"),
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.0.0"),
+        // APNs needs HTTP/2, which AsyncHTTPClient does the same way on macOS and Linux.
+        .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.21.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),
+        // CryptoKit's API for Linux, where CryptoKit doesn't exist.
+        .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"5.0.0"),
     ],
     targets: [
         .target(name: "CorvidShared"),
@@ -28,13 +33,19 @@ let package = Package(
                 "CorvidShared",
                 .product(name: "SwiftAgentCore", package: "SwiftAgentCore"),
                 .product(name: "Hummingbird", package: "hummingbird"),
+                .product(name: "AsyncHTTPClient", package: "async-http-client"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
             ],
             // SwiftAgentCore's protocols aren't Sendable yet.
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
             name: "CorvidServerTests",
-            dependencies: ["CorvidServer", "CorvidShared"],
+            dependencies: [
+                "CorvidServer", "CorvidShared",
+                .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
+            ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

@@ -1,0 +1,22 @@
+# Runs Corvid on a Linux VM. From this folder: `docker compose up -d --build`.
+# See "Run it in the cloud" in the README for the whole setup.
+services:
+  corvid:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    # Only reachable from the VM itself. `tailscale serve --bg 8080` puts it on your tailnet over HTTPS,
+    # so nothing is open to the internet.
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      # Reminders and scheduled tasks use this time zone. Set it to yours (a name from `timedatectl list-timezones`).
+      TZ: ${TZ:-UTC}
+      CORVID_PROVIDER: ${CORVID_PROVIDER:-anthropic}
+      CORVID_MODEL: ${CORVID_MODEL:-}
+    volumes:
+      # Personas, memory, schedules, API keys, the APNs key and the server token.
+      - ./data:/data
+      # Home folder for personas with Computer access, kept across rebuilds.
+      - ./home:/home/corvid

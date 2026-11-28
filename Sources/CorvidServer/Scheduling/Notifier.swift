@@ -1,6 +1,12 @@
+import AsyncHTTPClient
 import CorvidShared
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
+import NIOCore
 
 /// Where an APNs push goes and how to sign it. Read from `apns.json` and `apns-key.p8` in the data directory.
 struct APNsCredentials: Sendable {
@@ -57,15 +63,11 @@ actor Notifier {
     private let devicesURL: URL
     private var devices: [RegisteredDevice]
     private var cachedJWT: (token: String, issuedAt: Date)?
-    private let session: URLSession
 
     init(directory: URL, credentials: APNsCredentials?) {
         self.credentials = credentials
         devicesURL = directory.appendingPathComponent("devices.json")
         devices = (try? Data(contentsOf: devicesURL)).flatMap { try? JSONDecoder.corvid.decode([RegisteredDevice].self, from: $0) } ?? []
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 30
-        session = URLSession(configuration: configuration)
     }
 
     var status: NotificationStatus {
@@ -132,19 +134,22 @@ actor Notifier {
         case failed(String)
     }
 
+    /// APNs only speaks HTTP/2, so this goes through AsyncHTTPClient, which does it the same way on macOS and Linux.
     private func post(_ payload: Data, to device: RegisteredDevice, credentials: APNsCredentials) async -> PostResult {
         let host = device.environment == .sandbox ? "api.sandbox.push.apple.com" : "api.push.apple.com"
-        var request = URLRequest(url: URL(string: "https://\(host)/3/device/\(device.token)")!)
-        request.httpMethod = "POST"
-        request.httpBody = payload
-        request.setValue("bearer \(jwt(credentials))", forHTTPHeaderField: "authorization")
-        request.setValue(credentials.topic, forHTTPHeaderField: "apns-topic")
-        request.setValue("alert", forHTTPHeaderField: "apns-push-type")
-        request.setValue("10", forHTTPHeaderField: "apns-priority")
+        var request = HTTPClientRequest(url: "https://\(host)/3/device/\(device.token)")
+        request.method = .POST
+        request.headers.add(name: "authorization", value: "bearer \(jwt(credentials))")
+        request.headers.add(name: "apns-topic", value: credentials.topic)
+        request.headers.add(name: "apns-push-type", value: "alert")
+        request.headers.add(name: "apns-priority", value: "10")
+        request.body = .bytes(ByteBuffer(bytes: payload))
         do {
-            let (data, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let response = try await HTTPClient.shared.execute(request, timeout: .seconds(30))
+            let body = try await response.body.collect(upTo: 64 * 1024)
+            let status = Int(response.status.code)
             if status == 200 { return .delivered }
+            let data = Data(body.readableBytesView)
             let reason = (try? JSONDecoder().decode([String: String].self, from: data))?["reason"] ?? "HTTP \(status)"
             if status == 410 || ["BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic"].contains(reason) {
                 return .deviceGone
@@ -152,7 +157,7 @@ actor Notifier {
             if status == 403 { cachedJWT = nil }
             return .failed(reason)
         } catch {
-            return .failed(error.localizedDescription)
+            return .failed(String(describing: error))
         }
     }
 

@@ -1,3 +1,6 @@
+// The app's client. It streams with Apple's URLSession API, so it only builds on Apple platforms;
+// on Linux the package builds just the server.
+#if canImport(Darwin)
 import Foundation
 import CorvidShared
 
@@ -259,3 +262,4 @@ public final class CorvidAPI: Sendable {
         try JSONDecoder.corvid.decode(T.self, from: data)
     }
 }
+#endif

@@ -2,6 +2,9 @@ import CorvidShared
 import SwiftAgentCore
 import XCTest
 @testable import CorvidServer
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 final class DisplayMappingTests: XCTestCase {
     func testToolCallsBecomeToolRowsAndErrorsReplaceTheirText() {
@@ -675,7 +678,8 @@ final class MockAnthropicProtocol: URLProtocol {
             stream.close()
         }
         Self.requests.append((try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:])
-        Self.headers.append(request.allHTTPHeaderFields ?? [:])
+        // Lowercased: header names reach a URLProtocol in different case on Linux.
+        Self.headers.append(Dictionary((request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { $1 }))
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(Self.streams.removeFirst().utf8))

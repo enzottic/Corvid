@@ -1,6 +1,6 @@
 # Corvid
 
-A native agent harness for local models, built around Personas: agents you define (a programmer, a tutor, an expert on anything) that each keep one ongoing conversation with you. A Swift server on your Mac runs the agent loop; a SwiftUI app (iOS, iPadOS, macOS) streams from it.
+A native agent harness for local models, built around Personas: agents you define (a programmer, a tutor, an expert on anything) that each keep one ongoing conversation with you. A Swift server on your Mac (or a Linux VM) runs the agent loop; a SwiftUI app (iOS, iPadOS, macOS) streams from it.
 
 ```
 SwiftUI app ──SSE──▶ corvid-server (Hummingbird) ──▶ oMLX / Ollama (OpenAI-compatible)
@@ -10,9 +10,16 @@ SwiftUI app ──SSE──▶ corvid-server (Hummingbird) ──▶ oMLX / Olla
 
 - `Sources/CorvidShared` – wire types used by both sides
 - `Sources/CorvidClient` – API + streaming client with automatic resume
-- `Sources/CorvidServer` – server, run manager, chat storage, tools
+- `Sources/CorvidServer` – the server:
+  - `Server/` – entry point, configuration, HTTP routes
+  - `Personas/` – persona and memory storage, the system prompt
+  - `Runs/` – the run manager, history trimming and summaries, mapping events for the app
+  - `Scheduling/` – reminders, scheduled tasks, push notifications
+  - `Providers/` – model providers and their API keys
+  - `Tools/` – tools personas can call
 - `App/` – SwiftUI app
 - `Vendor/SwiftAgentCore` – your fork, as a submodule (branch `harness-changes`)
+- `deploy/` – Docker image and Compose file for running the server on a Linux VM
 
 ## Setup
 
@@ -75,6 +82,55 @@ To reach the server away from home, sign in to Tailscale on the Mac and your pho
 
 A laptop still sleeps when you close the lid, unless it's on power with an external display. Leave it open or use a Mac that stays on.
 
+## Run it in the cloud
+
+The server also runs on Linux, so it can live on a small VM (Hetzner, DigitalOcean and similar, about $5–10 a month) and stay up when your Mac is closed. What changes there:
+
+- **Models:** oMLX needs a Mac, and Ollama on a VM without a GPU is too slow to use. Personas on a cloud server use Anthropic or OpenRouter.
+- **Computer access:** personas with **Computer** on work inside the server's container (a Linux home folder at `/home/corvid`, kept in `deploy/home`), not on your Mac. `run_command` uses bash.
+
+Everything else (personas, memory, reminders, scheduled tasks, push notifications) works the same.
+
+1. Create an Ubuntu VM with 2 GB of RAM or more (the build needs it), and install Docker and Tailscale on it:
+
+   ```bash
+   curl -fsSL https://get.docker.com | sh
+   curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up
+   ```
+
+2. Clone the repo with its submodule:
+
+   ```bash
+   git clone --recurse-submodules <your repo URL> corvid && cd corvid/deploy
+   ```
+
+3. To bring your existing personas and settings, copy the Mac's data directory into `deploy/data` (run this on the Mac):
+
+   ```bash
+   rsync -a --exclude bin/ ~/Library/Application\ Support/Corvid/ <vm>:corvid/deploy/data/
+   ```
+
+   That includes the server token, so the app keeps working with the token it already has, as well as your API keys and APNs key. To start fresh instead, skip this step. A new token is written to `deploy/data/server-token` on first start, and you can add API keys from the app.
+
+4. Set your time zone, since reminders and scheduled tasks use it, then build and start:
+
+   ```bash
+   echo "TZ=America/Phoenix" > .env
+   docker compose up -d --build
+   ```
+
+   `.env` can also set `CORVID_PROVIDER` (default `anthropic`) and `CORVID_MODEL`. The container restarts on its own after crashes and reboots.
+
+5. Put it on your tailnet over HTTPS. It only listens on the VM's localhost, so nothing is open to the internet:
+
+   ```bash
+   sudo tailscale serve --bg 8080
+   ```
+
+6. In the app's settings, enter `https://<vm>.<tailnet>.ts.net` and the token (`cat data/server-token`).
+
+To update, `git pull --recurse-submodules && docker compose up -d --build`. Logs are in `docker compose logs -f`. If the Mac server was set up with `scripts/corvid install`, run `scripts/corvid uninstall` on the Mac once the VM works, so reminders don't fire from both.
+
 ## Letting a persona use your Mac
 
 Turn on **Computer** under *Can Use* in a persona's settings. It's off for every persona until you do. That persona can then:
@@ -96,7 +152,7 @@ Personas with **Reminders & tasks** on (it's on by default) can schedule things 
 - **Reminders** (`set_reminder`): "remind me at 5 to call Mom". At that time the message is added to the chat and sent as a notification.
 - **Tasks** (`schedule_task`): "every weekday at 8, give me the Phoenix weather". At that time the persona runs the instructions with its usual tools, and its reply becomes the notification. If a step needs your approval, you get a notification asking for it.
 
-Times are in the Mac's time zone. If the persona is in the middle of a reply when something comes due, it waits until the reply is done. If the server was off at that time, the item runs once when the server starts again, and missed repeats are skipped. You can see, pause and delete scheduled items in Settings → Scheduled, or in a persona's settings. Schedules are saved in `schedules.json` in the data directory.
+Times are in the server's time zone (on a VM, the `TZ` you set). If the persona is in the middle of a reply when something comes due, it waits until the reply is done. If the server was off at that time, the item runs once when the server starts again, and missed repeats are skipped. You can see, pause and delete scheduled items in Settings → Scheduled, or in a persona's settings. Schedules are saved in `schedules.json` in the data directory.
 
 Notifications go out through Apple Push Notification service (APNs), so they reach your phone even when the app is closed. One-time setup:
 
