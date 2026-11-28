@@ -22,34 +22,39 @@ struct ChatView: View {
                     greeting
                 }
                 let segments = TranscriptSegment.group(model.allItems)
-                ForEach(segments) { segment in
+                let lastSegmentID = segments.last?.id
+                // Hidden activity is left out rather than drawn as EmptyView, which still
+                // makes a zero-height row the lazy stack has to place.
+                ForEach(showsThinking ? segments : segments.filter(\.isMessage)) { segment in
                     switch segment {
                     case .message(let item):
                         MessageRow(item: item, cachedImage: model.cachedImage, loadImage: model.image)
-                            .transition(.slideUp)
-                    case .activity(let steps) where showsThinking:
+                            .arrival(isNew: model.isArriving(item.id))
+                    case .activity(let steps):
                         ActivityGroupRow(
                             steps: steps,
                             runningStepID: model.runningToolID,
-                            isActive: model.isRunning && !model.isTyping && segment.id == segments.last?.id
+                            isActive: model.isRunning && !model.isTyping && segment.id == lastSegmentID
                         )
-                        .transition(.slideUp)
-                    case .activity:
-                        EmptyView()
+                        .arrival(isNew: model.isArriving(steps[0].id))
                     }
                 }
+                // Each of these only ever shows up at the live end of the chat, so it always
+                // animates in, and is simply gone when it's done. Nothing in the feed animates
+                // its layout; see ArrivalEffect for why.
                 if let approval = model.pendingApproval {
                     ApprovalCard(approval: approval, respond: model.respondToApproval)
-                        .transition(.slideUp)
+                        .arrival()
+                        .id(approval.id)
                 }
                 if model.showsThinkingIndicator {
                     ThinkingIndicator(activity: model.activity)
-                        .transition(.opacity)
+                        .arrival(offset: 0)
                 }
                 if model.showsTypingIndicator {
                     TypingIndicator()
                         .bubble(foreground: AnyShapeStyle(.secondary), background: AnyShapeStyle(.fill.tertiary))
-                        .transition(.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
+                        .arrival(offset: 6)
                 }
                 if let error = model.errorMessage {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -58,10 +63,6 @@ struct ChatView: View {
                 }
             }
             .padding()
-            .animation(.snappy, value: model.insertedItemCount)
-            .animation(.snappy, value: model.showsTypingIndicator)
-            .animation(.snappy, value: model.showsThinkingIndicator)
-            .animation(.snappy, value: model.pendingApproval)
         }
         // Rebuild the scroll view once history arrives. Otherwise it lays out empty, then the
         // whole history lands at once and the lazy rows stay undrawn until the user scrolls.
@@ -349,7 +350,7 @@ struct MessageRow: View {
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
             }
-            // One layer, so the photos and the bubble slide and fade in together.
+            // One layer, so the photos and the bubble fade in together.
             .compositingGroup()
         case .assistant:
             let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -378,12 +379,6 @@ struct MessageRow: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
         }
-    }
-}
-
-private extension AnyTransition {
-    static var slideUp: AnyTransition {
-        .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .identity)
     }
 }
 

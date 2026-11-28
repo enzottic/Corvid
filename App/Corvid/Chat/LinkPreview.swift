@@ -127,12 +127,16 @@ struct LinkPreviewCard: View {
     let url: URL
     var width: CGFloat = 260
     @State private var preview: LinkPreview?
+    /// Whether the metadata was already in memory when the card was made, so it just appears.
+    @State private var wasCached: Bool
     @Environment(\.openURL) private var openURL
 
     init(url: URL, width: CGFloat = 260) {
         self.url = url
         self.width = width
-        _preview = State(initialValue: LinkPreviewStore.shared.cached(url) ?? nil)
+        let cached = LinkPreviewStore.shared.cached(url) ?? nil
+        _preview = State(initialValue: cached)
+        _wasCached = State(initialValue: cached != nil)
     }
 
     var body: some View {
@@ -146,10 +150,11 @@ struct LinkPreviewCard: View {
                         Button("Open Link", systemImage: "safari") { openURL(url) }
                         Button("Copy Link", systemImage: "doc.on.doc") { copy() }
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                    // Arrives at full size and fades in; growing the row with an animation
+                    // would animate the feed's layout (see ArrivalEffect).
+                    .arrival(isNew: !wasCached, offset: 0)
             }
         }
-        .animation(.snappy, value: preview)
         .task(id: url) {
             if preview == nil { preview = await LinkPreviewStore.shared.preview(for: url) }
         }

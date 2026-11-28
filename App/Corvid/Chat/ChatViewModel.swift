@@ -27,7 +27,6 @@ final class ChatViewModel {
     /// What the persona is doing between replies, e.g. "Searching MagMod softbox".
     /// `nil` means it's just thinking.
     private(set) var activity: String?
-    private(set) var insertedItemCount = 0
     /// Flips once the first fetch of the conversation finishes (successfully or not).
     private(set) var hasLoaded = false
     var errorMessage: String?
@@ -48,6 +47,8 @@ final class ChatViewModel {
     private var loadTask: Task<Void, Never>?
     /// Decoded message images by ref. Images just sent are stored under local refs.
     private var imageCache: [String: CGImage] = [:]
+    /// When each row that arrived while the chat was open was added, so only those animate in.
+    @ObservationIgnored private var arrivals: [String: Date] = [:]
 
     init(
         personaID: UUID,
@@ -84,11 +85,11 @@ final class ChatViewModel {
             apply(detail.persona)
             if let activeRun = detail.activeRunID {
                 let lastUser = detail.items.lastIndex { $0.kind == .user } ?? (detail.items.count - 1)
-                savedItems = Array(detail.items.prefix(lastUser + 1))
+                replaceSavedItems(with: Array(detail.items.prefix(lastUser + 1)))
                 liveItems = []
                 follow(runID: activeRun)
             } else {
-                savedItems = detail.items
+                replaceSavedItems(with: detail.items)
             }
         } catch where !error.isCancellation {
             errorMessage = error.localizedDescription
@@ -105,7 +106,6 @@ final class ChatViewModel {
             return ref
         }
         savedItems.append(DisplayItem(id: nextLiveID(), kind: .user, text: text, images: refs.isEmpty ? nil : refs))
-        insertedItemCount += 1
         isRunning = true
         Task {
             do {
@@ -167,7 +167,6 @@ final class ChatViewModel {
             let id = nextLiveID()
             runningToolID = id
             liveItems.append(DisplayItem(id: id, kind: .tool, text: summary, toolName: name))
-            insertedItemCount += 1
         case .toolFinished(let name, let result, let isError):
             if let index = liveItems.lastIndex(where: { $0.kind == .tool && $0.toolName == name }) {
                 liveItems[index].isError = isError
@@ -222,14 +221,13 @@ final class ChatViewModel {
         let text = String(chunk.drop(while: \.isWhitespace))
         guard !text.isEmpty else { return }
         liveItems.append(DisplayItem(id: nextLiveID(), kind: kind, text: text))
-        insertedItemCount += 1
     }
 
     private func finishRun() async {
         flush()
         deliverReply()
         if let detail = try? await api.persona(personaID) {
-            savedItems = keepingOnScreenIDs(detail.items)
+            replaceSavedItems(with: detail.items)
             liveItems = []
             apply(detail.persona)
             onPersonaChange(detail.persona)
@@ -278,27 +276,65 @@ final class ChatViewModel {
         avatar = persona.avatar
     }
 
-    /// The server names items differently from the live ones shown during a run. Swapping
-    /// IDs makes SwiftUI treat each row as new and slide it in from the bottom, so rows
-    /// that line up with what's already on screen keep their current IDs.
+    /// Whether a row was added moments ago, while the chat was open, and should animate in.
+    /// Rows from history, or scrolled back into view later, just appear.
+    func isArriving(_ id: String) -> Bool {
+        guard let date = arrivals[id] else { return false }
+        return Date.now.timeIntervalSince(date) < 1
+    }
+
+    /// Takes the server's copy of the conversation without disturbing rows already on screen.
+    /// Every changed row ID makes SwiftUI tear that row down and build a new one, and a lot of
+    /// that at once can leave the lazy stack blank until the next scroll, so a fetch that
+    /// matches what's shown changes nothing.
+    private func replaceSavedItems(with fetched: [DisplayItem]) {
+        let items = keepingOnScreenIDs(fetched)
+        if hasLoaded {
+            // Anything genuinely new, like a scheduled task's reply, animates in.
+            let shown = Set(allItems.map(\.id))
+            for item in items where !shown.contains(item.id) { arrivals[item.id] = .now }
+        }
+        if items != savedItems { savedItems = items }
+    }
+
+    /// Server IDs are stable between fetches, but rows shown live during a run (and messages
+    /// sent from here) carry local `live-` IDs. Match each fetched row to the on-screen row
+    /// it stands for and keep that row's ID, so it isn't rebuilt.
     private func keepingOnScreenIDs(_ fetched: [DisplayItem]) -> [DisplayItem] {
         let onScreen = allItems
+        let position = Dictionary(onScreen.indices.map { (onScreen[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
         var result = fetched
+        var cursor = 0
         for index in result.indices {
-            guard index < onScreen.count, onScreen[index].kind == result[index].kind else { break }
-            result[index].id = onScreen[index].id
+            if let shownAt = position[result[index].id] {
+                cursor = max(cursor, shownAt + 1)
+                continue
+            }
+            // The next live row of the same kind. Skipping ahead rather than stopping at the
+            // first mismatch means one row the server shows differently (say, reasoning it
+            // didn't keep) doesn't cost every row after it its ID.
+            guard cursor < onScreen.count,
+                  let match = onScreen[cursor...].firstIndex(where: { $0.id.hasPrefix(Self.liveIDPrefix) && $0.kind == result[index].kind })
+            else { continue }
+            result[index].id = onScreen[match].id
             // Keep showing images already decoded on screen instead of fetching them again.
-            if let shown = onScreen[index].images, shown.count == result[index].images?.count {
+            if let shown = onScreen[match].images, shown.count == result[index].images?.count {
                 result[index].images = shown
             }
+            cursor = match + 1
         }
         // Mixing old and new IDs must not produce duplicates; if it would, take the server's.
         return Set(result.map(\.id)).count == result.count ? result : fetched
     }
 
+    private static let liveIDPrefix = "live-"
+
+    /// An ID for a row added on this device, which therefore animates in.
     private func nextLiveID() -> String {
         liveCounter += 1
-        return "live-\(liveCounter)"
+        let id = "\(Self.liveIDPrefix)\(liveCounter)"
+        arrivals[id] = .now
+        return id
     }
 }
 

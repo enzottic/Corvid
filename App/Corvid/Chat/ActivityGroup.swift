@@ -5,6 +5,10 @@ enum TranscriptSegment: Identifiable {
     case message(DisplayItem)
     case activity([DisplayItem])
 
+    var isMessage: Bool {
+        if case .message = self { true } else { false }
+    }
+
     var id: String {
         switch self {
         case .message(let item): item.id
@@ -37,8 +41,10 @@ struct ActivityGroupRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            // The steps open and close at full size (an animated height change inside the feed
+            // can blank it; see ArrivalEffect). The chevron turns and the steps fade in instead.
             Button {
-                withAnimation(.snappy) { isExpanded.toggle() }
+                isExpanded.toggle()
             } label: {
                 HStack(spacing: 6) {
                     statusIcon.frame(width: 16)
@@ -46,6 +52,7 @@ struct ActivityGroupRow: View {
                     Image(systemName: "chevron.right")
                         .imageScale(.small)
                         .rotationEffect(isExpanded ? .degrees(90) : .zero)
+                        .animation(.snappy, value: isExpanded)
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -64,6 +71,7 @@ struct ActivityGroupRow: View {
                     }
                 }
                 .padding(.leading, 22)
+                .arrival(offset: -4)
             }
         }
     }
