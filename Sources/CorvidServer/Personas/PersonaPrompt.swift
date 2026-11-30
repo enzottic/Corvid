@@ -38,7 +38,7 @@ enum PersonaPrompt {
             "Use the available tools when they help you answer accurately; never invent tool results.",
         ]
         if persona.allows(.web) {
-            rules.append("Before you search the web or fetch a page, start your reply with a short heads-up like \"One sec, checking.\" so the user knows you're on it.")
+            rules.append("Before you search the web or fetch a page, start your reply with a brief, natural heads-up in your own voice saying what you're about to look up, so the user knows you're on it. Vary the wording rather than reusing the same stock phrase.")
             rules.append("Use web_search for anything current or that you're unsure of, then fetch_url if the snippets aren't enough.")
         }
         if persona.allows(.memory) {
