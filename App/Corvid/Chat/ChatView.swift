@@ -16,11 +16,28 @@ struct ChatView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        Group {
+            // An empty chat has nothing to scroll, and a scroll view pinned to the bottom for new messages
+            // would drag a lone greeting down to the composer, so it gets a plain empty view instead.
+            if showsGreeting {
+                greeting
+            } else {
+                transcript
+            }
+        }
+        .safeAreaInset(edge: .bottom) { composer }
+        .navigationTitle(model.name)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(removing: .title)
+        #endif
+        .toolbar { header }
+        .task { await model.load() }
+    }
+
+    private var transcript: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
-                if model.allItems.isEmpty, !model.isRunning, model.errorMessage == nil {
-                    greeting
-                }
                 let segments = TranscriptSegment.group(model.allItems)
                 let lastSegmentID = segments.last?.id
                 // Hidden activity is left out rather than drawn as EmptyView, which still
@@ -70,15 +87,7 @@ struct ChatView: View {
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) { composer }
-        .navigationTitle(model.name)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(removing: .title)
-        #endif
         .softTopScrollEdge()
-        .toolbar { header }
-        .task { await model.load() }
     }
 
     /// The persona's avatar and name, sitting beside the back button as its own toolbar item.
@@ -109,6 +118,8 @@ struct ChatView: View {
             .buttonStyle(.plain)
             .help("Edit \(model.name)")
         }
+        // The name beside it is the window title, which has no glass, so glass behind just the avatar looks off.
+        .withoutSharedBackground()
         #endif
     }
 
@@ -253,6 +264,11 @@ struct ChatView: View {
         .transition(.scale(scale: 0.5).combined(with: .opacity))
     }
 
+    /// Only once the conversation has loaded, so a chat with history doesn't flash the greeting first.
+    private var showsGreeting: Bool {
+        model.hasLoaded && model.allItems.isEmpty && !model.isRunning && model.errorMessage == nil
+    }
+
     private var greeting: some View {
         VStack(spacing: 10) {
             PersonaAvatar(style: model.avatar, size: 64)
@@ -264,8 +280,7 @@ struct ChatView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 60)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func send() {
@@ -277,6 +292,20 @@ struct ChatView: View {
         model.send(text, images: images)
     }
 }
+
+#if os(macOS)
+private extension ToolbarContent {
+    /// Drops the glass capsule macOS 26 draws behind toolbar items.
+    @ToolbarContentBuilder
+    func withoutSharedBackground() -> some ToolbarContent {
+        if #available(macOS 26, *) {
+            sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+    }
+}
+#endif
 
 private extension View {
     /// Liquid Glass where the OS has it, a plain filled field elsewhere.
