@@ -86,6 +86,9 @@ struct RootView: View {
             await refresh()
             await notifications.refresh()
         }
+        .onChange(of: selectedPersonaID, initial: true) { _, id in
+            notifications.visiblePersonaID = id
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 sessions.reload()

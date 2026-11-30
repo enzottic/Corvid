@@ -212,7 +212,9 @@ public final class CorvidAPI: Sendable {
 
     public func sendMessage(_ text: String, images: [ImageUpload] = [], to personaID: UUID) async throws -> UUID {
         var req = request("POST", "api/personas/\(personaID.uuidString)/messages")
-        req.httpBody = try JSONEncoder.corvid.encode(SendMessageRequest(text: text, images: images.isEmpty ? nil : images))
+        req.httpBody = try JSONEncoder.corvid.encode(SendMessageRequest(
+            text: text, images: images.isEmpty ? nil : images, timeZone: TimeZone.current.identifier
+        ))
         let response: StartRunResponse = try await decode(send(req))
         return response.runID
     }

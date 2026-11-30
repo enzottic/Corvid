@@ -39,7 +39,7 @@ enum Recurrence {
 actor ScheduleStore {
     private let fileURL: URL
     private var items: [ScheduledItem]
-    private let calendar: Calendar
+    private var calendar: Calendar
 
     init(directory: URL, calendar: Calendar = .current) {
         fileURL = directory.appendingPathComponent("schedules.json")
@@ -68,6 +68,11 @@ actor ScheduleStore {
                 case (_, nil): return true
                 }
             }
+    }
+
+    /// Repeats keep their wall-clock time in this calendar's zone; set when the user's time zone changes.
+    func setCalendar(_ calendar: Calendar) {
+        self.calendar = calendar
     }
 
     func get(_ id: UUID) -> ScheduledItem? {

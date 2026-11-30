@@ -16,6 +16,8 @@ final class NotificationManager: NSObject {
     private(set) var authorization: UNAuthorizationStatus = .notDetermined
     /// Set when the user taps a notification; the root view opens that persona and clears it.
     var personaToOpen: UUID?
+    /// The persona whose chat is on screen, if any.
+    var visiblePersonaID: UUID?
     /// Bumped when a notification for a persona arrives, so its open chat reloads.
     private(set) var arrivals: (personaID: UUID, count: Int)?
     private(set) var registrationError: String?
@@ -120,7 +122,13 @@ extension NotificationManager: UNUserNotificationCenterDelegate {
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         let id = Self.personaID(in: notification)
-        await MainActor.run { received(personaID: id, tapped: false) }
+        let isApproval = notification.request.content.userInfo["kind"] as? String == "approval"
+        let isOnScreen = await MainActor.run {
+            received(personaID: id, tapped: false)
+            return id != nil && id == visiblePersonaID
+        }
+        // The approval card is already in front of the user.
+        if isApproval, isOnScreen { return [] }
         return [.banner, .list, .sound]
     }
 

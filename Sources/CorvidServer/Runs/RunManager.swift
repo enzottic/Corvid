@@ -102,6 +102,8 @@ actor RunManager {
     private let memory: MemoryStore
     private let schedules: ScheduleStore
     private let connectors: ConnectorStore?
+    private let timeZone: UserTimeZone
+    private let notifier: Notifier?
     private var runs: [UUID: Run] = [:]
     private var activeRunByPersona: [UUID: UUID] = [:]
     private var summarizing: Set<UUID> = []
@@ -109,7 +111,8 @@ actor RunManager {
     private var heldPersonas: Set<UUID> = []
 
     init(store: PersonaStore, config: ServerConfig, keys: ProviderKeys, tools: [AgentTool], memory: MemoryStore,
-         schedules: ScheduleStore, connectors: ConnectorStore? = nil) {
+         schedules: ScheduleStore, connectors: ConnectorStore? = nil, timeZone: UserTimeZone = UserTimeZone(directory: nil),
+         notifier: Notifier? = nil) {
         self.store = store
         self.config = config
         self.keys = keys
@@ -117,6 +120,8 @@ actor RunManager {
         self.memory = memory
         self.schedules = schedules
         self.connectors = connectors
+        self.timeZone = timeZone
+        self.notifier = notifier
     }
 
     static let connectingNoticeDelay: Duration = .milliseconds(400)
@@ -151,9 +156,13 @@ actor RunManager {
         let initialMessages = HistoryWindow.closingUnansweredTurns(window + [userMessage])
         let summary = stored.summary
         let provider = ProviderFactory.make(endpoint, model: persona.model, useToolFallback: config.useToolFallback, effort: config.anthropicEffort)
-        let baseTools = PersonaPrompt.tools(tools + ScheduleTools.make(schedules: schedules, personaID: personaID), for: persona)
+        let zone = timeZone.current
+        let baseTools = PersonaPrompt.tools(
+            tools + ScheduleTools.make(schedules: schedules, personaID: personaID, calendar: timeZone.calendar), for: persona
+        )
         let connectors = self.connectors
         let memory = self.memory
+        let notifier = self.notifier
 
         let store = self.store
         let task = Task {
@@ -181,11 +190,21 @@ actor RunManager {
                 buildSystemPrompt: {
                     PersonaPrompt.build(
                         persona: persona, memories: await memory.all(), summary: summary,
-                        connectedApps: connectedApps, unavailableApps: unavailableApps
+                        connectedApps: connectedApps, unavailableApps: unavailableApps, timeZone: zone
                     )
                 },
                 confirmationHandler: { [run] toolName, summary in
-                    await run.requestApproval(toolName: toolName, summary: summary)
+                    // An approval left waiting is denied after a while, so it reaches the user's phone too.
+                    // Sent alongside rather than awaited, so the card shows up in an open chat right away.
+                    if let notifier {
+                        Task {
+                            await notifier.send(PushMessage(
+                                title: persona.name, subtitle: "Waiting for your OK", body: summary,
+                                personaID: personaID, kind: .approval
+                            ))
+                        }
+                    }
+                    return await run.requestApproval(toolName: toolName, summary: summary)
                 },
                 llmCallTimeout: 300
             )

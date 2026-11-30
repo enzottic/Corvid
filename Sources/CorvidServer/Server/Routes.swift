@@ -24,6 +24,7 @@ struct Services: Sendable {
     let schedules: ScheduleStore
     let notifier: Notifier
     let connectors: ConnectorStore
+    var timeZone = UserTimeZone(directory: nil)
 }
 
 func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
@@ -37,6 +38,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
     let schedules = services.schedules
     let notifier = services.notifier
     let connectors = services.connectors
+    let timeZone = services.timeZone
 
     router.get("health") { _, _ in "ok" }
 
@@ -287,6 +289,9 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         let body = try JSONDecoder.corvid.decode(SendMessageRequest.self, from: Data(buffer: buffer))
         let text = body.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let images = body.images ?? []
+        if let identifier = body.timeZone, timeZone.update(identifier) != nil {
+            await schedules.setCalendar(timeZone.calendar)
+        }
         guard !text.isEmpty || !images.isEmpty else { throw HTTPError(.badRequest, message: "Message is empty.") }
         guard images.count <= ImageUpload.maxPerMessage else {
             throw HTTPError(.badRequest, message: "Attach up to \(ImageUpload.maxPerMessage) images at a time.")

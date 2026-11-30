@@ -242,9 +242,12 @@ public struct PersonaDetail: Codable, Sendable {
 public struct SendMessageRequest: Codable, Sendable {
     public var text: String
     public var images: [ImageUpload]?
-    public init(text: String, images: [ImageUpload]? = nil) {
+    /// The device's IANA time zone, which the server keeps for reminders and the clock. Older apps don't send it.
+    public var timeZone: String?
+    public init(text: String, images: [ImageUpload]? = nil, timeZone: String? = nil) {
         self.text = text
         self.images = images
+        self.timeZone = timeZone
     }
 }
 

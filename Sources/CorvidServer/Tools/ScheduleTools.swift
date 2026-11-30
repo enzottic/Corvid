@@ -49,7 +49,7 @@ enum ScheduleTools {
         ]),
     ]
 
-    /// Reads `at` or `in_minutes`. Times without a UTC offset are in the server's time zone.
+    /// Reads `at` or `in_minutes`. Times without a UTC offset are in the user's time zone.
     static func time(from input: JSONObject, now: Date, calendar: Calendar) throws -> Date {
         if let minutes = input["in_minutes"]?.doubleValue ?? input["in_minutes"]?.stringValue.flatMap(Double.init) {
             guard minutes > 0 else { throw ScheduleToolError.inThePast(format(now, calendar: calendar)) }

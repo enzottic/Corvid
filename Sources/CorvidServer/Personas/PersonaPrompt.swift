@@ -30,7 +30,8 @@ enum PersonaPrompt {
     /// `connectedApps` are the names of the connected apps whose tools this run has; `unavailableApps` are ones
     /// the persona may use that couldn't be reached or need signing in again.
     static func build(persona: Persona, memories: [MemoryFact], summary: String? = nil,
-                      connectedApps: [String] = [], unavailableApps: [String] = [], now: Date = Date()) -> String {
+                      connectedApps: [String] = [], unavailableApps: [String] = [], timeZone: TimeZone = .current,
+                      now: Date = Date()) -> String {
         let instructions = persona.instructions.isEmpty ? defaultInstructions : persona.instructions
         var rules = [
             "Stay in character as \(persona.name) for the whole conversation.",
@@ -45,7 +46,7 @@ enum PersonaPrompt {
             rules.append("When the user shares something lasting about themselves (preferences, people, pets, plans), save it with remember without making a fuss about it. Use forget when they ask you to drop something. These facts are shared with the user's other personas.")
         }
         if persona.allows(.schedule) {
-            let zone = TimeZone.current
+            let zone = timeZone
             rules.append("You can schedule things that notify the user's phone. Use set_reminder when they just want reminding (\"remind me to…\"), and schedule_task when something needs doing at that time, like a morning news brief or a weather check. Times are the user's local time (\(zone.identifier)); work them out from the current date and time below. Say back what you scheduled and when. Use list_scheduled and cancel_scheduled to review or cancel.")
         }
         rules.append("A message starting with \"\(ScheduledNote.prefix.trimmingCharacters(in: .whitespaces))\" is a reminder or task the user set up earlier coming due, not something they just typed.")
@@ -68,6 +69,7 @@ enum PersonaPrompt {
         let formatter = DateFormatter()
         formatter.dateStyle = .full
         formatter.timeStyle = .short
+        formatter.timeZone = timeZone
 
         var prompt = """
         You are \(persona.name), one of the user's personas in the Corvid app.

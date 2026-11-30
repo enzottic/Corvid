@@ -55,6 +55,13 @@ struct PushMessage: Sendable, Equatable {
     var subtitle: String?
     var body: String
     var personaID: UUID?
+    /// Tells the app what it's about, so it can skip a banner for something already on screen.
+    var kind: Kind?
+
+    enum Kind: String, Sendable {
+        /// A persona is waiting for the user to allow or deny an action.
+        case approval
+    }
 }
 
 /// Sends push notifications to every registered device through APNs.
@@ -124,6 +131,7 @@ actor Notifier {
             aps["thread-id"] = personaID.uuidString
             root["personaID"] = personaID.uuidString
         }
+        if let kind = message.kind { root["kind"] = kind.rawValue }
         root["aps"] = aps
         return (try? JSONSerialization.data(withJSONObject: root)) ?? Data()
     }

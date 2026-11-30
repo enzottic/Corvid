@@ -8,18 +8,20 @@ struct CurrentTimeTool: AgentTool {
     let name = "current_time"
     let description = "Get the current date and time, optionally in a given IANA time zone (e.g. \"America/New_York\")."
     let safetyLevel: ToolSafetyLevel = .safe
+    /// The zone it answers in when none is asked for: the user's, when known.
+    var timeZone: UserTimeZone?
     let inputSchema: JSONObject = [
         "type": .string("object"),
         "properties": .object([
             "time_zone": .object([
                 "type": .string("string"),
-                "description": .string("IANA time zone identifier. Defaults to the server's zone."),
+                "description": .string("IANA time zone identifier. Defaults to the user's zone."),
             ])
         ]),
     ]
 
     func execute(input: JSONObject) async throws -> String {
-        let zone = input["time_zone"]?.stringValue.flatMap(TimeZone.init(identifier:)) ?? .current
+        let zone = input["time_zone"]?.stringValue.flatMap(TimeZone.init(identifier:)) ?? timeZone?.current ?? .current
         let formatter = DateFormatter()
         formatter.timeZone = zone
         formatter.dateFormat = "EEEE, MMMM d, yyyy 'at' h:mm a zzz"
@@ -33,11 +35,14 @@ struct CurrentTimeTool: AgentTool {
 
 enum FetchURLError: LocalizedError {
     case invalidURL(String)
+    case privateAddress(String)
     case httpStatus(Int)
 
     var errorDescription: String? {
         switch self {
         case .invalidURL(let url): return "Not a valid http(s) URL: \(url)"
+        case .privateAddress(let host):
+            return "Not fetched: \(host) is a private or local address. fetch_url only reaches public websites."
         case .httpStatus(let code): return "The server responded with HTTP \(code)."
         }
     }
@@ -60,16 +65,29 @@ struct FetchURLTool: AgentTool {
 
     var maxCharacters = 12_000
 
+    /// Checks every redirect, which `URLSession.shared` would follow anywhere.
+    private static let session = URLSession(configuration: .ephemeral, delegate: PublicRedirectsOnly(), delegateQueue: nil)
+
     func execute(input: JSONObject) async throws -> String {
         let raw = input["url"]?.stringValue ?? ""
         guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
             throw FetchURLError.invalidURL(raw)
         }
 
+        guard let host = url.host(), PublicAddress.isPublic(host: host) else {
+            throw FetchURLError.privateAddress(url.host() ?? raw)
+        }
+
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.setValue("Corvid/0.1", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await Self.session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            // A redirect it wouldn't follow comes back as the redirect itself.
+            if (300..<400).contains(http.statusCode), let location = http.value(forHTTPHeaderField: "Location"),
+               let target = URL(string: location, relativeTo: url),
+               !PublicRedirectsOnly.allows(URLRequest(url: target)) {
+                throw FetchURLError.privateAddress(target.host() ?? location)
+            }
             throw FetchURLError.httpStatus(http.statusCode)
         }
 

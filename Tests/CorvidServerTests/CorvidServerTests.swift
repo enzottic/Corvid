@@ -128,6 +128,77 @@ final class RunTests: XCTestCase {
     }
 }
 
+final class PublicAddressTests: XCTestCase {
+    func testPrivateAndLocalAddressesAreRefused() {
+        for host in ["127.0.0.1", "localhost", "0.0.0.0", "10.1.2.3", "172.20.0.1", "192.168.1.10", "169.254.169.254",
+                     "100.100.100.100", "::1", "[::1]", "fd12:3456::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", ""] {
+            XCTAssertFalse(PublicAddress.isPublic(host: host), host)
+        }
+    }
+
+    func testPublicAddressesAreAllowed() {
+        for host in ["1.1.1.1", "8.8.8.8", "172.32.0.1", "100.63.255.255", "2606:4700:4700::1111", "::ffff:1.1.1.1"] {
+            XCTAssertTrue(PublicAddress.isPublic(host: host), host)
+        }
+    }
+
+    func testRedirectsOnlyGoToPublicWebAddresses() {
+        XCTAssertTrue(PublicRedirectsOnly.allows(URLRequest(url: URL(string: "https://1.1.1.1/next")!)))
+        XCTAssertFalse(PublicRedirectsOnly.allows(URLRequest(url: URL(string: "http://169.254.169.254/latest/meta-data")!)))
+        XCTAssertFalse(PublicRedirectsOnly.allows(URLRequest(url: URL(string: "file:///etc/passwd")!)))
+    }
+
+    func testApprovalPushesSayWhatTheyAreAbout() throws {
+        let persona = UUID()
+        let payload = Notifier.payload(for: PushMessage(
+            title: "Ada", subtitle: "Waiting for your OK", body: "Run ls", personaID: persona, kind: .approval
+        ))
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+        XCTAssertEqual(root["kind"] as? String, "approval")
+        XCTAssertEqual(root["personaID"] as? String, persona.uuidString)
+        let plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Notifier.payload(for: PushMessage(title: "A", body: "B"))) as? [String: Any])
+        XCTAssertNil(plain["kind"])
+    }
+
+    func testFetchURLRefusesLocalAddressesWithoutConnecting() async {
+        do {
+            _ = try await FetchURLTool().execute(input: ["url": .string("http://127.0.0.1:9/secret")])
+            XCTFail("Expected a refusal")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, FetchURLError.privateAddress("127.0.0.1").localizedDescription)
+        }
+    }
+}
+
+final class UserTimeZoneTests: XCTestCase {
+    func testStartsInTheServerZoneThenKeepsTheOneTheAppSends() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let zone = UserTimeZone(directory: directory)
+        XCTAssertEqual(zone.current, .current)
+
+        let other = TimeZone.current.identifier == "Pacific/Auckland" ? "America/Chicago" : "Pacific/Auckland"
+        XCTAssertEqual(zone.update(other)?.identifier, other)
+        XCTAssertNil(zone.update(other), "same zone again isn't a change")
+        XCTAssertNil(zone.update("Not/A_Zone"))
+        XCTAssertEqual(zone.calendar.timeZone.identifier, other)
+        XCTAssertEqual(UserTimeZone(directory: directory).current.identifier, other, "saved across restarts")
+    }
+
+    func testPromptAndClockUseTheUsersZone() async throws {
+        let zone = TimeZone(identifier: "Pacific/Auckland")!
+        let persona = Persona(id: UUID(), name: "A", providerID: "p", model: "m", updatedAt: Date())
+        let prompt = PersonaPrompt.build(persona: persona, memories: [], timeZone: zone, now: Date(timeIntervalSince1970: 0))
+        // Midnight UTC on 1 January 1970 was noon in Auckland.
+        XCTAssertTrue(prompt.contains("12:00"), prompt)
+        XCTAssertTrue(prompt.contains("Pacific/Auckland"))
+
+        let clock = CurrentTimeTool(timeZone: UserTimeZone(fixed: zone))
+        let answer = try await clock.execute(input: [:])
+        XCTAssertTrue(answer.contains("GMT+1") || answer.contains("NZ"), answer)
+    }
+}
+
 final class EventStreamTests: XCTestCase {
     func testSendsHeartbeatsWhileRunIsQuietThenEndsWithRun() async {
         let run = Run(personaID: UUID())
