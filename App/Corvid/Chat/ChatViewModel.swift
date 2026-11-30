@@ -168,7 +168,8 @@ final class ChatViewModel {
             pendingReasoning += text
             scheduleFlush()
         case .status(let text):
-            activity = text
+            // An empty status means it's back to thinking.
+            activity = text.isEmpty ? nil : text
         case .toolStarted(let name, let summary):
             flush()
             deliverReply()

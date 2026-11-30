@@ -106,69 +106,49 @@ enum DisplayMapping {
 }
 
 extension DisplayMapping {
-    /// What the persona is doing while a tool runs, phrased for a live status line.
+    /// The status line while a tool runs: one short, plain phrase per kind of action, like other agent apps show.
+    /// The details (the query, the full command) are in the activity row; between steps it's back to thinking.
     static func activity(toolName: String, input: JSONObject) -> String {
-        phrases(toolName: toolName, input: input).running
-    }
-
-    /// What the persona is doing once a tool has returned, while the model works through the
-    /// result. Model turns can take far longer than the tool itself, so this keeps the context.
-    static func followUp(toolName: String, input: JSONObject) -> String? {
-        phrases(toolName: toolName, input: input).after
-    }
-
-    private static func phrases(toolName: String, input: JSONObject) -> (running: String, after: String?) {
-        func string(_ key: String) -> String? {
-            guard let value = input[key]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !value.isEmpty else { return nil }
-            return value
-        }
         func fileName(_ key: String) -> String? {
-            string(key).map { URL(fileURLWithPath: ComputerAccess.display(raw: $0)).lastPathComponent }
+            guard let raw = input[key]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+            return clip(URL(fileURLWithPath: ComputerAccess.display(raw: raw)).lastPathComponent)
         }
 
         switch toolName {
         case "web_search":
-            guard let query = string("query").map({ clip($0) }) else { return ("Searching the web", "Looking over the results") }
-            return ("Searching \(query)", "Looking over results for \(query)")
+            return "Searching the web"
         case "fetch_url":
-            guard let raw = string("url") else { return ("Opening a web page", "Reading through the page") }
-            let site = URL(string: raw)?.host()?.replacingOccurrences(of: "www.", with: "") ?? clip(raw)
-            return ("Opening \(site)", "Reading through \(site)")
+            let site = input["url"]?.stringValue.flatMap { URL(string: $0)?.host() }?.replacingOccurrences(of: "www.", with: "")
+            return site.map { "Reading \(clip($0))" } ?? "Reading a web page"
         case "current_time":
-            return ("Checking the time", nil)
-        case "remember":
-            return ("Saving to memory", nil)
-        case "forget":
-            return ("Updating memory", nil)
+            return "Checking the time"
+        case "remember", "forget":
+            return "Updating memory"
         case "set_reminder":
-            return ("Setting a reminder", nil)
+            return "Setting a reminder"
         case "schedule_task":
-            return (string("title").map { "Scheduling \(clip($0))" } ?? "Scheduling a task", nil)
+            return "Scheduling a task"
         case "list_scheduled":
-            return ("Checking what's scheduled", nil)
+            return "Checking your schedule"
         case "cancel_scheduled":
-            return ("Cancelling a scheduled item", nil)
+            return "Updating your schedule"
         case "list_directory":
-            guard let folder = fileName("path").map({ clip($0) }) else { return ("Looking through files", nil) }
-            return ("Looking in \(folder)", "Going through \(folder)")
+            return "Looking through files"
         case "read_file":
-            guard let file = fileName("path").map({ clip($0) }) else { return ("Reading a file", nil) }
-            return ("Reading \(file)", "Going through \(file)")
+            return fileName("path").map { "Reading \($0)" } ?? "Reading a file"
         case "write_file":
-            return (fileName("path").map { "Writing \(clip($0))" } ?? "Writing a file", nil)
+            return fileName("path").map { "Writing \($0)" } ?? "Writing a file"
         case "edit_file":
-            return (fileName("path").map { "Editing \(clip($0))" } ?? "Editing a file", nil)
+            return fileName("path").map { "Editing \($0)" } ?? "Editing a file"
         case "run_command":
-            guard let command = string("command") else { return ("Running a command", "Checking the output") }
-            return ("Running \(clip(command.components(separatedBy: .newlines)[0], to: 40))", "Checking the output")
+            return "Running a command"
         default:
             if let split = toolName.range(of: MCPTool.separator) {
                 // A connected app's tool, like notion__notion-search.
                 let app = toolName[..<split.lowerBound].replacingOccurrences(of: "_", with: " ").capitalized
-                return ("Working in \(app)", "Looking over what \(app) sent back")
+                return "Working in \(app)"
             }
-            return ("Using \(toolName.replacingOccurrences(of: "_", with: " "))", nil)
+            return "Using \(toolName.replacingOccurrences(of: "_", with: " "))"
         }
     }
 

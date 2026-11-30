@@ -20,6 +20,8 @@ struct CorvidServer {
         let apns = APNsCredentials.load(from: config.dataDirectory)
         let notifier = Notifier(directory: config.dataDirectory, credentials: apns)
         let connectors = ConnectorStore(directory: config.dataDirectory)
+        // Fetch connected apps' tools now, so the first message doesn't wait for them.
+        Task { _ = await connectors.tools() }
         let runs = RunManager(store: store, config: config, keys: keys, tools: tools, memory: memory, schedules: schedules, connectors: connectors)
         let scheduler = Scheduler(schedules: schedules, store: store, runs: runs, notifier: notifier)
         await scheduler.start()

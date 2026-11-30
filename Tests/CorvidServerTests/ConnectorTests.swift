@@ -296,6 +296,28 @@ final class ConnectorStoreTests: XCTestCase {
         XCTAssertEqual(names.filter { $0.hasPrefix("wiki__" + String(repeating: "x", count: 50)) }.count, 2)
     }
 
+    func testAnOldToolListIsUsedRightAwayAndRefreshedForNextTime() async throws {
+        await fake.setOpen(true)
+        let store = ConnectorStore(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+            catalog: [], toolCacheLifetime: 0
+        )
+        _ = try await store.add(AddConnectorRequest(name: "Wiki", url: baseURL.appendingPathComponent("mcp")))
+        let first = await store.tools().tools.map(\.name)
+        await fake.addCollidingTools()
+
+        // Past its lifetime, the old list still answers at once…
+        let stale = await store.tools().tools.map(\.name)
+        XCTAssertEqual(stale, first)
+        // …while the new one is fetched in the background for the next message.
+        var fresh = stale
+        for _ in 0..<50 where fresh == first {
+            try await Task.sleep(for: .milliseconds(20))
+            fresh = await store.tools().tools.map(\.name)
+        }
+        XCTAssertTrue(fresh.contains("wiki__get_page_2"))
+    }
+
     func testAFailingTokenServerKeepsTheSignIn() async throws {
         let store = makeStore(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         _ = try await store.add(AddConnectorRequest(name: "Wiki", url: baseURL.appendingPathComponent("mcp")))

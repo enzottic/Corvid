@@ -1041,26 +1041,21 @@ final class AnthropicProviderTests: XCTestCase {
 }
 
 final class ActivityPhraseTests: XCTestCase {
-    func testDescribesWhatEachToolIsDoing() {
-        XCTAssertEqual(DisplayMapping.activity(toolName: "web_search", input: ["query": .string("swift actors")]),
-                       "Searching swift actors")
-        XCTAssertEqual(DisplayMapping.followUp(toolName: "web_search", input: ["query": .string("swift actors")]),
-                       "Looking over results for swift actors")
+    func testDescribesEachActionInOnePlainPhrase() {
+        XCTAssertEqual(DisplayMapping.activity(toolName: "web_search", input: ["query": .string("swift actors")]), "Searching the web")
         XCTAssertEqual(DisplayMapping.activity(toolName: "fetch_url", input: ["url": .string("https://www.example.com/a/b")]),
-                       "Opening example.com")
-        XCTAssertEqual(DisplayMapping.followUp(toolName: "fetch_url", input: ["url": .string("https://www.example.com/a/b")]),
-                       "Reading through example.com")
-        XCTAssertNil(DisplayMapping.followUp(toolName: "current_time", input: [:]))
+                       "Reading example.com")
+        XCTAssertEqual(DisplayMapping.activity(toolName: "fetch_url", input: [:]), "Reading a web page")
         XCTAssertEqual(DisplayMapping.activity(toolName: "read_file", input: ["path": .string("~/Notes/todo.md")]),
                        "Reading todo.md")
         XCTAssertEqual(DisplayMapping.activity(toolName: "run_command", input: ["command": .string("ls -la\necho hi")]),
-                       "Running ls -la")
-        XCTAssertEqual(DisplayMapping.activity(toolName: "web_search", input: [:]), "Searching the web")
+                       "Running a command")
+        XCTAssertEqual(DisplayMapping.activity(toolName: "remember", input: [:]), "Updating memory")
         XCTAssertEqual(DisplayMapping.activity(toolName: "some_new_tool", input: [:]), "Using some new tool")
     }
 
-    func testClipsLongQueries() {
-        let phrase = DisplayMapping.activity(toolName: "web_search", input: ["query": .string(String(repeating: "a", count: 200))])
+    func testClipsLongNames() {
+        let phrase = DisplayMapping.activity(toolName: "read_file", input: ["path": .string("~/" + String(repeating: "a", count: 200) + ".md")])
         XCTAssertLessThan(phrase.count, 90)
         XCTAssertTrue(phrase.contains("…"))
     }

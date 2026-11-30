@@ -124,10 +124,13 @@ actor ConnectorStore {
     private let directory: URL
     private let catalog: [CatalogApp]
     private let session: URLSession
+    private let toolCacheLifetime: TimeInterval
     private var connectors: [StoredConnector] = []
     private var clients: [String: MCPClient] = [:]
     private var toolCache: [String: (tools: [MCPToolInfo], fetchedAt: Date)] = [:]
     private var problems: [String: String] = [:]
+    /// Apps whose tool list is being fetched again in the background.
+    private var refreshing: Set<String> = []
     /// What each server's last 401 said, for finding its sign-in server.
     private var challenges: [String: (resourceMetadata: URL?, scope: String?)] = [:]
     private var pendingSignIns: [String: PendingSignIn] = [:]
@@ -139,10 +142,12 @@ actor ConnectorStore {
     private let serverClients: [String: OAuthClient]
 
     init(directory: URL, catalog: [CatalogApp] = ConnectorCatalog.all, session: URLSession = .shared,
-         environment: [String: String] = ProcessInfo.processInfo.environment) {
+         environment: [String: String] = ProcessInfo.processInfo.environment,
+         toolCacheLifetime: TimeInterval = ConnectorStore.toolCacheLifetime) {
         self.directory = directory
         self.catalog = catalog
         self.session = session
+        self.toolCacheLifetime = toolCacheLifetime
         let saved = (try? Data(contentsOf: Self.fileURL(in: directory)))
             .flatMap { try? JSONDecoder.corvid.decode([StoredConnector].self, from: $0) }
         connectors = saved ?? []
@@ -450,9 +455,12 @@ actor ConnectorStore {
         return (tools.sorted { $0.name < $1.name }, fetched.map(\.0.name).sorted(), unavailable.sorted())
     }
 
-    /// The app's tools, from the cache when it's fresh. Nil when the app needs signing in or failed.
+    /// The app's tools, from the cache when there is one. Nil when the app needs signing in or failed.
+    /// A cached list past its lifetime is still used, so a message never waits on the app, and is fetched
+    /// again in the background for next time. If the app stopped working, the call that fails says so.
     private func tools(of id: String, forceRefresh: Bool) async -> [MCPToolInfo]? {
-        if !forceRefresh, let cached = toolCache[id], Date().timeIntervalSince(cached.fetchedAt) < Self.toolCacheLifetime {
+        if !forceRefresh, let cached = toolCache[id] {
+            if Date().timeIntervalSince(cached.fetchedAt) >= toolCacheLifetime { refreshInBackground(id) }
             return cached.tools
         }
         do {
@@ -464,6 +472,18 @@ actor ConnectorStore {
             record(error, for: id)
             return nil
         }
+    }
+
+    private func refreshInBackground(_ id: String) {
+        guard refreshing.insert(id).inserted else { return }
+        Task {
+            _ = await self.tools(of: id, forceRefresh: true)
+            self.finishedRefreshing(id)
+        }
+    }
+
+    private func finishedRefreshing(_ id: String) {
+        refreshing.remove(id)
     }
 
     func call(connectorID: String, tool: String, arguments: JSONObject) async throws -> (text: String, isError: Bool) {

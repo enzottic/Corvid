@@ -119,6 +119,8 @@ actor RunManager {
         self.connectors = connectors
     }
 
+    static let connectingNoticeDelay: Duration = .milliseconds(400)
+
     func run(_ id: UUID) -> Run? {
         runs[id]
     }
@@ -159,8 +161,17 @@ actor RunManager {
             // Connected apps are shared by every persona.
             var apps: (tools: [AgentTool], connected: [String], unavailable: [String]) = ([], [], [])
             if let connectors, await !connectors.list().connectors.isEmpty {
-                await run.publish(.status("Connecting to your apps"))
+                // Usually the apps' tools are cached and this is instant, so it only says so when it isn't.
+                let notice = Task {
+                    try? await Task.sleep(for: Self.connectingNoticeDelay)
+                    guard !Task.isCancelled else { return false }
+                    await run.publish(.status("Connecting to your apps"))
+                    return true
+                }
                 apps = await connectors.tools()
+                notice.cancel()
+                // An empty status puts the indicator back to plain thinking.
+                if await notice.value { await run.publish(.status("")) }
             }
             let connectedApps = apps.connected
             let unavailableApps = apps.unavailable
@@ -182,7 +193,6 @@ actor RunManager {
             // The loop re-emits messageAppended for the history passed in; only the new user message is unsaved.
             var alreadyStored = initialMessages.count - 1
             var pendingReasoning = ""
-            var runningToolInput: [String: JSONObject] = [:]
             let events = runAgentLoop(
                 config: loopConfig,
                 initialMessages: initialMessages,
@@ -208,15 +218,12 @@ actor RunManager {
                     pendingReasoning += delta
                     await run.publish(.reasoningDelta(text: delta))
                 case .toolExecutionStart(let name, let input):
-                    runningToolInput[name] = input
                     await run.publish(.status(DisplayMapping.activity(toolName: name, input: input)))
                     await run.publish(.toolStarted(name: name, summary: DisplayMapping.argumentSummary(input)))
                 case .toolExecutionEnd(let name, let result, let isError):
                     await run.publish(.toolFinished(name: name, result: String(result.prefix(500)), isError: isError))
-                    if !isError, let input = runningToolInput.removeValue(forKey: name),
-                       let followUp = DisplayMapping.followUp(toolName: name, input: input) {
-                        await run.publish(.status(followUp))
-                    }
+                    // Between steps the model is just thinking, so the status line goes back to saying that.
+                    await run.publish(.status(""))
                 case .error(let error):
                     await run.publish(.error(Self.message(for: error, provider: endpoint)))
                 default:
