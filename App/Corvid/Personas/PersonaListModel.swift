@@ -55,7 +55,7 @@ final class PersonaListModel {
         try? await connection.api.deletePersona(persona.id)
     }
 
-    func togglePin(_ persona: Persona) async {
+    func toggleFavorite(_ persona: Persona) async {
         var toggled = persona
         toggled.isPinned.toggle()
         replace(toggled)

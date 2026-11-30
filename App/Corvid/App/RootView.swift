@@ -153,13 +153,9 @@ private struct PersonaSidebar: View {
     }
 
     var body: some View {
-        let pinned = visiblePersonas.filter(\.isPinned)
-        let others = visiblePersonas.filter { !$0.isPinned }
         List(selection: $selection) {
-            if !pinned.isEmpty {
-                pinnedGrid(pinned)
-            }
-            rows(others)
+            // Favorites come first: the list is sorted that way.
+            grid(visiblePersonas)
         }
         .navigationTitle("Personas")
         .searchable(text: $searchText, placement: .sidebar)
@@ -197,8 +193,8 @@ private struct PersonaSidebar: View {
         Binding { confirming != nil } set: { if !$0 { confirming = nil } }
     }
 
-    /// Pinned personas as big avatar tiles at the top, like pinned conversations in Messages.
-    private func pinnedGrid(_ personas: [Persona]) -> some View {
+    /// Every persona as a big avatar tile, like pinned conversations in Messages.
+    private func grid(_ personas: [Persona]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 8)], spacing: 14) {
             ForEach(personas) { persona in
                 // A List cell honors only one context menu, so each tile is a Menu instead:
@@ -206,7 +202,7 @@ private struct PersonaSidebar: View {
                 Menu {
                     menu(for: persona)
                 } label: {
-                    PinnedTile(persona: persona, isSelected: selection == persona.id)
+                    PersonaTile(persona: persona, isSelected: selection == persona.id)
                 } primaryAction: {
                     selection = persona.id
                 }
@@ -225,7 +221,7 @@ private struct PersonaSidebar: View {
     @ViewBuilder
     private func menu(for persona: Persona) -> some View {
         Button("Edit", systemImage: "slider.horizontal.3") { edit(persona) }
-        pinButton(persona)
+        favoriteButton(persona)
         Divider()
         Button("Clear Conversation", systemImage: "eraser") {
             confirming = PendingConfirmation(action: .clear, persona: persona)
@@ -233,22 +229,10 @@ private struct PersonaSidebar: View {
         deleteButton(persona)
     }
 
-    private func rows(_ personas: [Persona]) -> some View {
-        ForEach(personas) { persona in
-            PersonaRow(persona: persona)
-                .tag(persona.id)
-                .contextMenu { menu(for: persona) }
-                .swipeActions(edge: .leading) { pinButton(persona).tint(.orange) }
-                .swipeActions(edge: .trailing) {
-                    deleteButton(persona)
-                    Button("Edit", systemImage: "slider.horizontal.3") { edit(persona) }
-                }
-        }
-    }
-
-    private func pinButton(_ persona: Persona) -> some View {
-        Button(persona.isPinned ? "Unpin" : "Pin", systemImage: persona.isPinned ? "pin.slash" : "pin") {
-            Task { await personaList.togglePin(persona) }
+    private func favoriteButton(_ persona: Persona) -> some View {
+        Button(persona.isPinned ? "Remove from Favorites" : "Add to Favorites",
+               systemImage: persona.isPinned ? "star.slash" : "star") {
+            Task { await personaList.toggleFavorite(persona) }
         }
     }
 
@@ -284,7 +268,8 @@ private struct PersonaSidebar: View {
     }
 }
 
-private struct PinnedTile: View {
+/// A persona's avatar and name. A favorite wears a star.
+private struct PersonaTile: View {
     let persona: Persona
     let isSelected: Bool
 
@@ -297,6 +282,17 @@ private struct PinnedTile: View {
                         Circle().strokeBorder(.tint, lineWidth: 2.5)
                     }
                 }
+                .overlay(alignment: .topTrailing) {
+                    if persona.isPinned {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(5)
+                            .background(.orange, in: .circle)
+                            // A ring in the background color separates it from the avatar.
+                            .overlay { Circle().stroke(.background, lineWidth: 2) }
+                    }
+                }
             Text(persona.name)
                 .font(.caption)
                 .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
@@ -306,35 +302,7 @@ private struct PinnedTile: View {
         .padding(.vertical, 4)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(persona.name), pinned")
+        .accessibilityLabel(persona.isPinned ? "\(persona.name), favorite" : persona.name)
         .accessibilityAddTraits(.isButton)
-    }
-}
-
-private struct PersonaRow: View {
-    let persona: Persona
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            PersonaAvatar(style: persona.avatar)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(persona.name)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if persona.preview != nil {
-                        Text(ChatTimestamp.text(for: persona.updatedAt))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Text(persona.preview ?? "Say hi")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.vertical, 4)
     }
 }
