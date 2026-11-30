@@ -3,7 +3,8 @@ import CorvidShared
 import SwiftAgentCore
 
 enum ProviderFactory {
-    static func make(_ endpoint: ProviderEndpoint, model: String, useToolFallback: Bool, effort: String = "high") -> LLMProvider {
+    static func make(_ endpoint: ProviderEndpoint, model: String, useToolFallback: Bool, effort: String = "high",
+                     reasoningEffort: String? = nil) -> LLMProvider {
         if endpoint.kind == .anthropic {
             // Claude calls tools natively; the structured fallback never applies.
             return AnthropicProvider(
@@ -17,10 +18,22 @@ enum ProviderFactory {
             config: LLMProviderConfig(
                 baseURL: endpoint.baseURL,
                 authMethod: endpoint.apiKey.map(LLMAuthMethod.apiKey) ?? .none,
-                model: model
+                model: model,
+                extraBody: extraBody(for: endpoint, reasoningEffort: reasoningEffort)
             )
         )
         return useToolFallback ? StructuredToolFallbackProvider(base: base) : base
+    }
+
+    /// OpenRouter-only request fields; local servers get the plain request.
+    static func extraBody(for endpoint: ProviderEndpoint, reasoningEffort: String?) -> JSONObject {
+        guard endpoint.id == "openrouter" else { return [:] }
+        // Reports the call's cost and cached tokens in the last stream chunk.
+        var body: JSONObject = ["usage": .object(["include": .bool(true)])]
+        if let reasoningEffort {
+            body["reasoning"] = .object(["effort": .string(reasoningEffort)])
+        }
+        return body
     }
 
     static func models(of endpoint: ProviderEndpoint) async -> [String]? {

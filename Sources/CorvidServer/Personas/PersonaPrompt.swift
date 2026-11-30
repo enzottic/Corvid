@@ -30,8 +30,7 @@ enum PersonaPrompt {
     /// `connectedApps` are the names of the connected apps whose tools this run has; `unavailableApps` are ones
     /// the persona may use that couldn't be reached or need signing in again.
     static func build(persona: Persona, memories: [MemoryFact], summary: String? = nil,
-                      connectedApps: [String] = [], unavailableApps: [String] = [], timeZone: TimeZone = .current,
-                      now: Date = Date()) -> String {
+                      connectedApps: [String] = [], unavailableApps: [String] = [], timeZone: TimeZone = .current) -> String {
         let instructions = persona.instructions.isEmpty ? defaultInstructions : persona.instructions
         var rules = [
             "Stay in character as \(persona.name) for the whole conversation.",
@@ -47,8 +46,9 @@ enum PersonaPrompt {
         }
         if persona.allows(.schedule) {
             let zone = timeZone
-            rules.append("You can schedule things that notify the user's phone. Use set_reminder when they just want reminding (\"remind me to…\"), and schedule_task when something needs doing at that time, like a morning news brief or a weather check. Times are the user's local time (\(zone.identifier)); work them out from the current date and time below. Say back what you scheduled and when. Use list_scheduled and cancel_scheduled to review or cancel.")
+            rules.append("You can schedule things that notify the user's phone. Use set_reminder when they just want reminding (\"remind me to…\"), and schedule_task when something needs doing at that time, like a morning news brief or a weather check. Times are the user's local time (\(zone.identifier)); work them out from the current date and time on their latest message. Say back what you scheduled and when. Use list_scheduled and cancel_scheduled to review or cancel.")
         }
+        rules.append("The user's latest message ends with a note of the current date and time in their time zone (\(timeZone.identifier)), added by the app, not typed by them.")
         rules.append("A message starting with \"\(ScheduledNote.prefix.trimmingCharacters(in: .whitespaces))\" is a reminder or task the user set up earlier coming due, not something they just typed.")
         if persona.allows(.computer) {
             rules.append("You're running on \(ComputerAccess.machine) and can work with it: list_directory and read_file to look around, edit_file and write_file to change files, and run_command for shell commands. Their home folder is \(ComputerAccess.home); paths can start with ~.")
@@ -66,11 +66,8 @@ enum PersonaPrompt {
             rules.append("\(listed(unavailableApps)) \(unavailableApps.count == 1 ? "is" : "are") connected but can't be reached right now. If the user asks for something there, tell them to check it in Settings > Connected Apps, where it may need signing in again.")
         }
 
-        let formatter = DateFormatter()
-        formatter.dateStyle = .full
-        formatter.timeStyle = .short
-        formatter.timeZone = timeZone
-
+        // Nothing that changes from call to call goes in here (the time is on the latest message instead),
+        // so providers can cache the prompt and the history after it.
         var prompt = """
         You are \(persona.name), one of the user's personas in the Corvid app.
         \(instructions)
@@ -85,8 +82,23 @@ enum PersonaPrompt {
         if let summary, !summary.isEmpty {
             prompt += "\nSummary of earlier parts of this conversation (you no longer see those messages directly):\n\(summary)\n"
         }
-        prompt += "\nCurrent date and time: \(formatter.string(from: now))."
         return prompt
+    }
+
+    /// Appended to the message that starts a run, only in what's sent to the model.
+    static func timeNote(timeZone: TimeZone = .current, now: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .full
+        formatter.timeStyle = .short
+        formatter.timeZone = timeZone
+        return "\n\n[Current date and time: \(formatter.string(from: now))]"
+    }
+
+    /// The message with the time note added as its last block.
+    static func stampingTime(_ message: LLMMessage, timeZone: TimeZone = .current, now: Date = Date()) -> LLMMessage {
+        var stamped = message
+        stamped.contentBlocks.append(.text(timeNote(timeZone: timeZone, now: now)))
+        return stamped
     }
 
     private static func listed(_ names: [String]) -> String {

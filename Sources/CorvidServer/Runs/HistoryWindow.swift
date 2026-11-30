@@ -61,6 +61,24 @@ enum HistoryWindow {
         return bytes / 4 + 1 + message.images.count * tokensPerImage
     }
 
+    /// How much of an earlier turn's tool result is sent again.
+    static let maxOldToolResultCharacters = 2_000
+
+    /// Cuts tool results down to their start. The model already answered from them in full;
+    /// later runs only need the gist, and they'd otherwise be resent on every call.
+    /// The same messages always clip the same way, so the history still caches.
+    static func clippingToolResults(_ messages: [LLMMessage], limit: Int = maxOldToolResultCharacters) -> [LLMMessage] {
+        messages.map { message in
+            var clipped = message
+            clipped.contentBlocks = message.contentBlocks.map { block in
+                guard case .toolResult(let id, let content, let isError) = block, content.count > limit else { return block }
+                let note = "\n\n[Cut to the first \(limit) of \(content.count) characters. Run the tool again if you need the rest.]"
+                return .toolResult(toolUseId: id, content: String(content.prefix(limit)) + note, isError: isError)
+            }
+            return clipped
+        }
+    }
+
     private static func isTurnStart(_ message: LLMMessage) -> Bool {
         message.role == .user && !message.contentBlocks.contains {
             if case .toolResult = $0 { return true }

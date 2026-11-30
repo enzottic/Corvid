@@ -306,7 +306,8 @@ final actor AnthropicProvider: LLMProvider {
         let usage = LLMUsage(
             inputTokens: stream.inputTokens,
             outputTokens: stream.outputTokens,
-            totalTokens: stream.inputTokens.flatMap { input in stream.outputTokens.map { input + $0 } }
+            totalTokens: stream.inputTokens.flatMap { input in stream.outputTokens.map { input + $0 } },
+            cachedInputTokens: stream.cachedInputTokens
         )
         return LLMResponse(contentBlocks: blocks, stopReason: hasToolUse ? .toolUse : .endTurn, usage: usage)
     }
@@ -374,6 +375,7 @@ struct StreamState {
     private(set) var stopReason: String?
     private(set) var inputTokens: Int?
     private(set) var outputTokens: Int?
+    private(set) var cachedInputTokens: Int?
 
     mutating func apply(
         _ event: [String: Any],
@@ -388,6 +390,7 @@ struct StreamState {
             let message = event["message"] as? [String: Any]
             if let usage = message?["usage"] as? [String: Any] {
                 inputTokens = Self.totalInput(usage)
+                cachedInputTokens = usage["cache_read_input_tokens"] as? Int ?? cachedInputTokens
             }
         case "content_block_start":
             guard var block = event["content_block"] as? [String: Any] else { return }
@@ -429,6 +432,7 @@ struct StreamState {
             if let usage = event["usage"] as? [String: Any] {
                 if let output = usage["output_tokens"] as? Int { outputTokens = output }
                 if usage["input_tokens"] != nil { inputTokens = Self.totalInput(usage) }
+                if let cached = usage["cache_read_input_tokens"] as? Int { cachedInputTokens = cached }
             }
         case "error":
             let error = event["error"] as? [String: Any]

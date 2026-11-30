@@ -152,11 +152,18 @@ actor RunManager {
             contentBlocks: images.map { .image(mediaType: $0.mediaType, data: $0.data) } + (text.isEmpty ? [] : [.text(text)])
         )
         // Older turns live on in the summary; the window is a safety net if summarizing fell behind.
-        let window = HistoryWindow.fit(Array(stored.messages[stored.historyStart...]), tokenBudget: config.historyTokenBudget)
-        let initialMessages = HistoryWindow.closingUnansweredTurns(window + [userMessage])
-        let summary = stored.summary
-        let provider = ProviderFactory.make(endpoint, model: persona.model, useToolFallback: config.useToolFallback, effort: config.anthropicEffort)
+        // Earlier turns' tool results are cut short: every call of every later run would resend them.
+        let history = HistoryWindow.clippingToolResults(Array(stored.messages[stored.historyStart...]))
+        let window = HistoryWindow.fit(history, tokenBudget: config.historyTokenBudget(for: endpoint))
         let zone = timeZone.current
+        // The time rides on the new message rather than the system prompt, so the prompt and history stay cacheable.
+        let stampedMessage = PersonaPrompt.stampingTime(userMessage, timeZone: zone)
+        let initialMessages = HistoryWindow.closingUnansweredTurns(window + [stampedMessage])
+        let summary = stored.summary
+        let provider = ProviderFactory.make(
+            endpoint, model: persona.model, useToolFallback: config.useToolFallback,
+            effort: config.anthropicEffort, reasoningEffort: config.reasoningEffort
+        )
         let baseTools = PersonaPrompt.tools(
             tools + ScheduleTools.make(schedules: schedules, personaID: personaID, calendar: timeZone.calendar), for: persona
         )
@@ -182,17 +189,16 @@ actor RunManager {
                 // An empty status puts the indicator back to plain thinking.
                 if await notice.value { await run.publish(.status("")) }
             }
-            let connectedApps = apps.connected
-            let unavailableApps = apps.unavailable
+            // Built once per run: a memory saved mid-run would otherwise change the prompt and void the cache.
+            // The model already knows what it just saved.
+            let systemPrompt = PersonaPrompt.build(
+                persona: persona, memories: await memory.all(), summary: summary,
+                connectedApps: apps.connected, unavailableApps: apps.unavailable, timeZone: zone
+            )
             let loopConfig = AgentLoopConfig(
                 provider: provider,
                 tools: baseTools + apps.tools,
-                buildSystemPrompt: {
-                    PersonaPrompt.build(
-                        persona: persona, memories: await memory.all(), summary: summary,
-                        connectedApps: connectedApps, unavailableApps: unavailableApps, timeZone: zone
-                    )
-                },
+                buildSystemPrompt: { systemPrompt },
                 confirmationHandler: { [run] toolName, summary in
                     // An approval left waiting is denied after a while, so it reaches the user's phone too.
                     // Sent alongside rather than awaited, so the card shows up in an open chat right away.
@@ -212,6 +218,9 @@ actor RunManager {
             // The loop re-emits messageAppended for the history passed in; only the new user message is unsaved.
             var alreadyStored = initialMessages.count - 1
             var pendingReasoning = ""
+            // The model sees the time-stamped copy; the conversation keeps what the user sent.
+            var unsavedUserMessage: LLMMessage? = userMessage
+            var usage = UsageTally()
             let events = runAgentLoop(
                 config: loopConfig,
                 initialMessages: initialMessages,
@@ -222,6 +231,9 @@ actor RunManager {
                 case .messageAppended(let message):
                     if alreadyStored > 0 {
                         alreadyStored -= 1
+                    } else if message.role == .user, let original = unsavedUserMessage {
+                        await store.append(original, to: personaID)
+                        unsavedUserMessage = nil
                     } else if message.role == .assistant, message.contentBlocks.isEmpty, pendingReasoning.isEmpty {
                         // A cut-off or empty response; saving it would make the turn look answered-but-blank.
                         continue
@@ -243,11 +255,17 @@ actor RunManager {
                     await run.publish(.toolFinished(name: name, result: String(result.prefix(500)), isError: isError))
                     // Between steps the model is just thinking, so the status line goes back to saying that.
                     await run.publish(.status(""))
+                case .usageUpdated(let callUsage):
+                    usage.add(callUsage)
+                    print("[usage] \(persona.name) · \(persona.model) · call \(usage.calls): \(UsageTally.describe(callUsage))")
                 case .error(let error):
                     await run.publish(.error(Self.message(for: error, provider: endpoint)))
                 default:
                     break
                 }
+            }
+            if usage.calls > 1 {
+                print("[usage] \(persona.name) · \(persona.model) · run total, \(usage.calls) calls: \(UsageTally.describe(usage.total))")
             }
             await run.publish(.done)
             await self.finished(run)
@@ -301,11 +319,17 @@ actor RunManager {
               let endpoint = await keys.endpoint(stored.persona.providerID)
         else { return }
         let start = stored.historyStart
-        guard let cut = HistoryWindow.compactionCut(stored.messages, from: start, tokenBudget: config.historyTokenBudget) else { return }
+        // Measured as runs send it, with earlier tool results cut short.
+        guard let cut = HistoryWindow.compactionCut(
+            HistoryWindow.clippingToolResults(stored.messages), from: start, tokenBudget: config.historyTokenBudget(for: endpoint)
+        ) else { return }
 
         summarizing.insert(personaID)
         defer { summarizing.remove(personaID) }
-        let provider = ProviderFactory.make(endpoint, model: stored.persona.model, useToolFallback: false, effort: config.anthropicEffort)
+        let provider = ProviderFactory.make(
+            endpoint, model: stored.persona.model, useToolFallback: false,
+            effort: config.anthropicEffort, reasoningEffort: config.reasoningEffort
+        )
         do {
             guard let summary = try await ConversationSummarizer.summarize(
                 provider: provider,

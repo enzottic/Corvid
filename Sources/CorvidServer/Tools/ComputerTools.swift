@@ -178,7 +178,8 @@ struct ReadFileTool: AgentTool {
         "required": .array([.string("path")]),
     ]
 
-    var maxCharacters = 100_000
+    // About 7,500 tokens. Every later call of the run resends it, so long files are read in sections.
+    var maxCharacters = 30_000
 
     func execute(input: JSONObject) async throws -> String {
         let url = try ComputerAccess.resolve(try ComputerAccess.string(input, "path"))

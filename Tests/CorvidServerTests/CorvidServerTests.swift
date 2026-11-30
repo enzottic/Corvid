@@ -188,10 +188,12 @@ final class UserTimeZoneTests: XCTestCase {
     func testPromptAndClockUseTheUsersZone() async throws {
         let zone = TimeZone(identifier: "Pacific/Auckland")!
         let persona = Persona(id: UUID(), name: "A", providerID: "p", model: "m", updatedAt: Date())
-        let prompt = PersonaPrompt.build(persona: persona, memories: [], timeZone: zone, now: Date(timeIntervalSince1970: 0))
-        // Midnight UTC on 1 January 1970 was noon in Auckland.
-        XCTAssertTrue(prompt.contains("12:00"), prompt)
+        let prompt = PersonaPrompt.build(persona: persona, memories: [], timeZone: zone)
         XCTAssertTrue(prompt.contains("Pacific/Auckland"))
+        // Midnight UTC on 1 January 1970 was noon in Auckland.
+        let stamped = PersonaPrompt.stampingTime(.text(role: .user, "Hi"), timeZone: zone, now: Date(timeIntervalSince1970: 0))
+        XCTAssertTrue(stamped.textContent.hasPrefix("Hi"))
+        XCTAssertTrue(stamped.textContent.contains("12:00"), stamped.textContent)
 
         let clock = CurrentTimeTool(timeZone: UserTimeZone(fixed: zone))
         let answer = try await clock.execute(input: [:])
@@ -605,7 +607,12 @@ final class PersonaPromptTests: XCTestCase {
         XCTAssertTrue(prompt.contains("never invent tool results"))
         XCTAssertTrue(prompt.contains("web_search"))
         XCTAssertTrue(prompt.contains("- Has a crow"))
-        XCTAssertTrue(prompt.contains("Current date and time"))
+        XCTAssertFalse(prompt.contains("Current date and time"), "the time is on the latest message, so the prompt caches")
+    }
+
+    func testPromptIsTheSameFromMinuteToMinute() {
+        let p = persona(instructions: "A Rust expert.")
+        XCTAssertEqual(PersonaPrompt.build(persona: p, memories: [fact]), PersonaPrompt.build(persona: p, memories: [fact]))
     }
 
     func testBlankInstructionsFallBackToTheDefault() {
@@ -674,6 +681,65 @@ final class HistoryWindowTests: XCTestCase {
         let messages: [LLMMessage] = [.text(role: .user, "old"), .text(role: .user, longText), .text(role: .assistant, longText)]
         let kept = HistoryWindow.fit(messages, tokenBudget: 10)
         XCTAssertEqual(kept.first, .text(role: .user, longText))
+    }
+
+    func testEarlierToolResultsAreCutShort() {
+        let long = String(repeating: "x", count: HistoryWindow.maxOldToolResultCharacters * 3)
+        let messages: [LLMMessage] = [
+            .text(role: .user, longText),
+            LLMMessage(role: .tool, contentBlocks: [
+                .toolResult(toolUseId: "a", content: long, isError: false),
+                .toolResult(toolUseId: "b", content: "short", isError: true),
+            ]),
+        ]
+        let clipped = HistoryWindow.clippingToolResults(messages)
+        XCTAssertEqual(clipped[0], messages[0], "only tool results are cut")
+        guard case .toolResult(let id, let content, let isError) = clipped[1].contentBlocks[0] else { return XCTFail() }
+        XCTAssertEqual(id, "a")
+        XCTAssertFalse(isError)
+        XCTAssertTrue(content.hasPrefix(String(long.prefix(HistoryWindow.maxOldToolResultCharacters))))
+        XCTAssertLessThan(content.count, HistoryWindow.maxOldToolResultCharacters + 200)
+        XCTAssertEqual(clipped[1].contentBlocks[1], messages[1].contentBlocks[1])
+        XCTAssertEqual(HistoryWindow.clippingToolResults(messages), clipped, "the same history always clips the same way")
+    }
+}
+
+final class TokenCostTests: XCTestCase {
+    func testHostedProvidersGetATighterHistoryBudget() {
+        let config = ServerConfig.fromEnvironment([:])
+        let openRouter = config.providers.first { $0.id == "openrouter" }!
+        let ollama = config.providers.first { $0.id == "ollama" }!
+        XCTAssertEqual(config.historyTokenBudget(for: openRouter), ServerConfig.hostedHistoryTokenBudget)
+        XCTAssertEqual(config.historyTokenBudget(for: ollama), ServerConfig.localHistoryTokenBudget)
+
+        let overridden = ServerConfig.fromEnvironment(["CORVID_HISTORY_TOKENS": "5000"])
+        XCTAssertEqual(overridden.historyTokenBudget(for: openRouter), 5000)
+        XCTAssertEqual(overridden.historyTokenBudget(for: ollama), 5000)
+    }
+
+    func testOpenRouterAsksForUsageAndLowThinking() {
+        let config = ServerConfig.fromEnvironment([:])
+        XCTAssertEqual(config.reasoningEffort, "low")
+        XCTAssertNil(ServerConfig.fromEnvironment(["CORVID_REASONING_EFFORT": "default"]).reasoningEffort)
+
+        let openRouter = config.providers.first { $0.id == "openrouter" }!
+        let body = ProviderFactory.extraBody(for: openRouter, reasoningEffort: "low")
+        XCTAssertEqual(body["usage"], .object(["include": .bool(true)]))
+        XCTAssertEqual(body["reasoning"], .object(["effort": .string("low")]))
+        XCTAssertNil(ProviderFactory.extraBody(for: openRouter, reasoningEffort: nil)["reasoning"])
+
+        let ollama = config.providers.first { $0.id == "ollama" }!
+        XCTAssertEqual(ProviderFactory.extraBody(for: ollama, reasoningEffort: "low"), [:], "local servers get the plain request")
+    }
+
+    func testUsageTallyAddsUpCalls() {
+        var tally = UsageTally()
+        tally.add(LLMUsage(inputTokens: 40_000, outputTokens: 300, cachedInputTokens: 38_000, reasoningTokens: 200, cost: 0.01))
+        tally.add(LLMUsage(inputTokens: 1_230, outputTokens: 12, cost: 0.002))
+        XCTAssertEqual(tally.calls, 2)
+        XCTAssertEqual(tally.total.inputTokens, 41_230)
+        XCTAssertEqual(tally.total.cachedInputTokens, 38_000)
+        XCTAssertEqual(UsageTally.describe(tally.total), "in 41,230 (38,000 cached) · out 312 (200 thinking) · $0.0120")
     }
 }
 
