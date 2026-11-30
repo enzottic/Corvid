@@ -128,6 +128,25 @@ final class RunTests: XCTestCase {
     }
 }
 
+final class EventStreamTests: XCTestCase {
+    func testSendsHeartbeatsWhileRunIsQuietThenEndsWithRun() async {
+        let run = Run(personaID: UUID())
+        await run.publish(.textDelta(text: "a"))
+        let body = EventStream.body(await run.subscribe(after: 0), heartbeat: .milliseconds(20))
+        Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            await run.publish(.done)
+        }
+
+        var chunks: [String] = []
+        for await buffer in body { chunks.append(String(buffer: buffer)) }
+
+        XCTAssertTrue(chunks.first?.hasPrefix("id: 1\ndata: ") ?? false)
+        XCTAssertTrue(chunks.last?.hasPrefix("id: 2\ndata: ") ?? false)
+        XCTAssertGreaterThanOrEqual(chunks.filter { $0 == EventStream.heartbeatLine }.count, 2)
+    }
+}
+
 final class PersonaStoreTests: XCTestCase {
     private func makeStore() -> (PersonaStore, URL) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

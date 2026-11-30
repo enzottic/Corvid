@@ -48,7 +48,7 @@ struct ChatView: View {
                         .id(approval.id)
                 }
                 if model.showsThinkingIndicator {
-                    ThinkingIndicator(activity: model.activity)
+                    ThinkingIndicator(activity: model.indicatorActivity)
                         .arrival(offset: 0)
                 }
                 if model.showsTypingIndicator {

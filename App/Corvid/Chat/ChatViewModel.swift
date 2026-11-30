@@ -29,14 +29,18 @@ final class ChatViewModel {
     private(set) var activity: String?
     /// Flips once the first fetch of the conversation finishes (successfully or not).
     private(set) var hasLoaded = false
+    /// The connection to a running reply dropped and is coming back. The reply carries on on the server.
+    private(set) var isReconnecting = false
     var errorMessage: String?
 
     var allItems: [DisplayItem] { savedItems + liveItems }
     private(set) var pendingApproval: PendingApproval?
     /// Dots only while reply text is actually streaming in.
-    var showsTypingIndicator: Bool { isTyping && pendingApproval == nil }
-    /// Everything else in a run (thinking, tools) shows what it's doing instead.
-    var showsThinkingIndicator: Bool { isRunning && !isTyping && pendingApproval == nil }
+    var showsTypingIndicator: Bool { isTyping && !isReconnecting && pendingApproval == nil }
+    /// Everything else in a run (thinking, tools, a dropped connection) shows what it's doing instead.
+    var showsThinkingIndicator: Bool { isRunning && (isReconnecting || !isTyping) && pendingApproval == nil }
+    /// The line the thinking indicator shows.
+    var indicatorActivity: String? { isReconnecting ? "Reconnecting" : activity }
 
     private var runID: UUID?
     private var streamTask: Task<Void, Never>?
@@ -129,8 +133,12 @@ final class ChatViewModel {
         activity = nil
         streamTask = Task {
             do {
-                for try await sequenced in api.events(runID: runID) {
-                    handle(sequenced.event)
+                for try await update in api.events(runID: runID) {
+                    switch update {
+                    case .event(let sequenced): handle(sequenced.event)
+                    case .reconnecting: isReconnecting = true
+                    case .connected: isReconnecting = false
+                    }
                 }
             } catch where !error.isCancellation {
                 errorMessage = error.localizedDescription
@@ -236,6 +244,7 @@ final class ChatViewModel {
             liveItems = []
         }
         isRunning = false
+        isReconnecting = false
         activity = nil
         runningToolID = nil
         pendingApproval = nil

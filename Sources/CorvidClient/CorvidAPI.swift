@@ -46,6 +46,14 @@ public enum CorvidAPIError: LocalizedError, Sendable {
     }
 }
 
+/// What the event stream of a run reports: its events, and when the connection to them drops and comes back.
+public enum RunStreamUpdate: Sendable, Equatable {
+    case event(SequencedEvent)
+    /// The connection dropped; it's trying to get it back. Events resume from where they stopped.
+    case reconnecting
+    case connected
+}
+
 public final class CorvidAPI: Sendable {
     public let connection: CorvidConnection
     private let session: URLSession
@@ -224,19 +232,35 @@ public final class CorvidAPI: Sendable {
         _ = try await send(request("POST", "api/runs/\(runID.uuidString)/cancel"))
     }
 
-    public func events(runID: UUID, after: Int = 0) -> AsyncThrowingStream<SequencedEvent, Error> {
+    /// How long the event stream may go without a byte before it counts as dead. The server sends a heartbeat
+    /// every 15 seconds, so this is a few missed ones.
+    static let eventIdleTimeout: TimeInterval = 45
+
+    /// A run's events, from after `after` to `.done`. Reconnects and picks up where it left off whenever the
+    /// connection drops, for as long as the network is down, and says so with `.reconnecting`. It only stops
+    /// early for errors a retry can't fix, like the run being gone or the token being rejected.
+    public func events(runID: UUID, after: Int = 0) -> AsyncThrowingStream<RunStreamUpdate, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 var lastSeq = after
                 var failures = 0
+                /// Failures a reconnect can't be expected to fix, such as a garbled event.
+                var otherFailures = 0
+                var reconnecting = false
                 while !Task.isCancelled {
                     do {
                         var req = request("GET", "api/runs/\(runID.uuidString)/events", query: [URLQueryItem(name: "after", value: String(lastSeq))])
                         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                        req.timeoutInterval = Self.eventIdleTimeout
                         let (bytes, response) = try await session.bytes(for: req)
                         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                         if status == 404 { throw CorvidAPIError.runGone }
                         guard (200..<300).contains(status) else { throw CorvidAPIError.badStatus(status, "") }
+                        failures = 0
+                        if reconnecting {
+                            reconnecting = false
+                            continuation.yield(.connected)
+                        }
 
                         for try await line in bytes.lines {
                             guard line.hasPrefix("data:") else { continue }
@@ -244,8 +268,8 @@ public final class CorvidAPI: Sendable {
                             let event = try JSONDecoder.corvid.decode(SequencedEvent.self, from: Data(payload.utf8))
                             guard event.seq > lastSeq else { continue }
                             lastSeq = event.seq
-                            failures = 0
-                            continuation.yield(event)
+                            otherFailures = 0
+                            continuation.yield(.event(event))
                             if event.event == .done {
                                 continuation.finish()
                                 return
@@ -255,14 +279,22 @@ public final class CorvidAPI: Sendable {
                         continuation.finish(throwing: error)
                         return
                     } catch {
-                        if Task.isCancelled { break }
-                        failures += 1
-                        if failures > 8 {
-                            continuation.finish(throwing: unreachableIfOffline(error))
-                            return
+                        if Task.isCancelled || error.isURLCancellation { break }
+                        if !(error is URLError) {
+                            otherFailures += 1
+                            if otherFailures > 8 {
+                                continuation.finish(throwing: error)
+                                return
+                            }
                         }
+                        failures += 1
                     }
-                    try? await Task.sleep(for: .milliseconds(min(250 * (1 << failures), 4000)))
+                    // The stream ended or failed before `.done`, so the run is still going: reconnect.
+                    if !reconnecting {
+                        reconnecting = true
+                        continuation.yield(.reconnecting)
+                    }
+                    try? await Task.sleep(for: .milliseconds(min(250 * (1 << min(failures, 5)), 5000)))
                 }
                 continuation.finish()
             }
@@ -312,5 +344,9 @@ public final class CorvidAPI: Sendable {
     private func decode<T: Decodable>(_ data: Data) throws -> T {
         try JSONDecoder.corvid.decode(T.self, from: data)
     }
+}
+
+private extension Error {
+    var isURLCancellation: Bool { (self as? URLError)?.code == .cancelled }
 }
 #endif

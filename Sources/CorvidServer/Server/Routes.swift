@@ -310,12 +310,7 @@ func buildRouter(_ services: Services) -> Router<BasicRequestContext> {
         let id = try uuidParameter(context)
         guard let run = await runs.run(id) else { throw HTTPError(.notFound) }
         let after = request.uri.queryParameters.get("after", as: Int.self) ?? 0
-        let events = await run.subscribe(after: after)
-        let encoder = JSONEncoder.corvid
-        let body = events.map { event -> ByteBuffer in
-            let json = (try? encoder.encode(event)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-            return ByteBuffer(string: "id: \(event.seq)\ndata: \(json)\n\n")
-        }
+        let body = EventStream.body(await run.subscribe(after: after))
         return Response(
             status: .ok,
             headers: [
