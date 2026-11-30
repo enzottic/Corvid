@@ -169,6 +169,68 @@ final class PersonaStoreTests: XCTestCase {
         XCTAssertEqual(reloaded?.persona.preview, "Hello")
     }
 
+    func testImportsJSONPersonasOnceAndMovesThemAside() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = directory.appendingPathComponent("personas", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let persona = Persona(id: UUID(), name: "Ada", instructions: "", avatar: .standard, providerID: "omlx", model: "m",
+                              disabledCapabilities: [], enabledCapabilities: [], updatedAt: Date())
+        let old = StoredPersona(
+            persona: persona,
+            messages: [.text(role: .user, "2+2?"), .text(role: .assistant, "4"), .text(role: .user, "Thanks")],
+            reasoningByMessageIndex: [1: "Add them."], summary: "Did maths.", summarizedThrough: 2
+        )
+        try JSONEncoder.corvid.encode(old).write(to: folder.appendingPathComponent("\(persona.id.uuidString).json"))
+        try Data("not json".utf8).write(to: folder.appendingPathComponent("broken.json"))
+
+        let store = PersonaStore(directory: directory)
+        let imported = await store.get(persona.id)
+        XCTAssertEqual(imported?.messages, old.messages)
+        XCTAssertEqual(imported?.reasoningByMessageIndex, [1: "Add them."])
+        XCTAssertEqual(imported?.summary, "Did maths.")
+        XCTAssertEqual(imported?.historyStart, 2)
+        // The imported file is moved aside; one that couldn't be read stays put.
+        let moved = directory.appendingPathComponent("personas-imported/\(persona.id.uuidString).json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: moved.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["broken.json"])
+
+        // Later changes survive a restart, and the moved file isn't imported over them.
+        await store.append(.text(role: .assistant, "Any time."), to: persona.id)
+        try FileManager.default.copyItem(at: moved, to: folder.appendingPathComponent("\(persona.id.uuidString).json"))
+        let reloaded = await PersonaStore(directory: directory).get(persona.id)
+        XCTAssertEqual(reloaded?.messages.count, 4)
+    }
+
+    func testDeletingAPersonaRemovesItsMessagesForGood() async throws {
+        let (store, directory) = makeStore()
+        let ada = try await store.create(CreatePersonaRequest(name: "Ada"), providerID: "omlx", model: "m")
+        let bob = try await store.create(CreatePersonaRequest(name: "Bob"), providerID: "omlx", model: "m")
+        await store.append(.text(role: .user, "Hi Ada"), to: ada.id)
+        await store.append(.text(role: .user, "Hi Bob"), to: bob.id)
+        await store.delete(ada.id)
+
+        let reloaded = PersonaStore(directory: directory)
+        let adaAfter = await reloaded.get(ada.id)
+        let bobAfter = await reloaded.get(bob.id)
+        XCTAssertNil(adaAfter)
+        XCTAssertEqual(bobAfter?.messages, [.text(role: .user, "Hi Bob")])
+        var orphans = 0
+        try SQLiteDatabase(path: directory.appendingPathComponent(PersonaStore.databaseName).path)
+            .query("SELECT COUNT(*) FROM messages WHERE persona_id = ?", [.text(ada.id.uuidString)]) { orphans = $0.int(0) ?? -1 }
+        XCTAssertEqual(orphans, 0)
+    }
+
+    func testDatabaseAndItsLogAreOnlyReadableByTheirOwner() async throws {
+        let (store, directory) = makeStore()
+        let persona = try await store.create(CreatePersonaRequest(name: "Ada"), providerID: "omlx", model: "m")
+        await store.append(.text(role: .user, "A secret"), to: persona.id)
+        let path = directory.appendingPathComponent(PersonaStore.databaseName).path
+        for file in [path, path + "-wal", path + "-shm"] {
+            let permissions = try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int
+            XCTAssertEqual(permissions, 0o600, file)
+        }
+    }
+
     func testBlankNamesAreRejected() async {
         let (store, _) = makeStore()
         do {

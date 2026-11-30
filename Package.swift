@@ -24,6 +24,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "CorvidShared"),
+        // Conversations are stored in SQLite, which macOS ships and Linux gets from libsqlite3-dev.
+        .systemLibrary(name: "CSQLite", path: "Sources/CSQLite", providers: [.apt(["libsqlite3-dev"])]),
         .target(
             name: "CorvidClient",
             dependencies: ["CorvidShared"]
@@ -31,7 +33,7 @@ let package = Package(
         .executableTarget(
             name: "CorvidServer",
             dependencies: [
-                "CorvidShared",
+                "CorvidShared", "CSQLite",
                 .product(name: "SwiftAgentCore", package: "SwiftAgentCore"),
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "AsyncHTTPClient", package: "async-http-client"),

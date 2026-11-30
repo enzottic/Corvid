@@ -5,6 +5,10 @@
 ARG SWIFT_VERSION=6.4
 
 FROM swift:${SWIFT_VERSION}-noble AS build
+# Conversations are stored in SQLite; the build needs its headers.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libsqlite3-dev \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
 # .build lives in a BuildKit cache that outlasts each build, so an update only recompiles what changed
@@ -14,11 +18,11 @@ RUN --mount=type=cache,target=/src/.build \
     && cp "$(swift build -c release --show-bin-path)/corvid-server" /corvid-server
 
 FROM ubuntu:noble
-# libcurl backs FoundationNetworking. The rest is for personas with Computer access: run_command uses bash,
-# and git and curl are the tools they reach for most.
+# libcurl backs FoundationNetworking and libsqlite3 stores conversations. The rest is for personas with
+# Computer access: run_command uses bash, and git and curl are the tools they reach for most.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-       ca-certificates tzdata libcurl4 libxml2 curl git \
+       ca-certificates tzdata libcurl4 libxml2 libsqlite3-0 curl git \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --shell /bin/bash corvid
 COPY --from=build /corvid-server /usr/local/bin/corvid-server
